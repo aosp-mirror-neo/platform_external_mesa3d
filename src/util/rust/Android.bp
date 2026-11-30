@@ -1,0 +1,246 @@
+/*
+ * Copyright (C) 2025-2026 The Magma GPU Project
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Generated via meson convert. Submit patches here:
+ *   https://github.com/mesonbuild/meson
+ *
+ * Do not hand-edit.
+ *
+ */
+
+package {
+    // See: http://go/android-license-faq
+    default_applicable_licenses: ["external_mesa3d_license"],
+}
+
+filegroup {
+    name: "util_bindgen_h",
+    srcs: [
+        "util_bindgen.h",
+    ],
+}
+
+cc_genrule {
+    name: "libmesa_util_bindings_structured_srcs",
+    vendor: true,
+    host_supported: true,
+    out: [
+        "_structured/lib.rs",
+        "_structured/util_bindings.rs",
+    ],
+    srcs: [
+        ":librustmod_bindgen_util_bindgen_h",
+        "bindings/lib.rs",
+    ],
+    cmd: "mkdir -p $(genDir)/_structured && cp $(locations bindings/lib.rs) " +
+        "$(genDir)/_structured/lib.rs && cp $(locations " +
+        ":librustmod_bindgen_util_bindgen_h) " +
+        "$(genDir)/_structured/util_bindings.rs",
+    target: {
+        host: {
+            compile_multilib: "64",
+        },
+    },
+}
+
+cc_library_headers {
+    name: "librustmod_bindgen_util_bindgen_h_generated_headers",
+    vendor: true,
+    host_supported: true,
+    generated_headers: [
+        "shader_stats.h",
+        "u_format_gen.h",
+    ],
+    export_generated_headers: [
+        "shader_stats.h",
+        "u_format_gen.h",
+    ],
+}
+
+cc_defaults {
+    name: "util_rust_bindgen_c_c_flags",
+    vendor: true,
+    host_supported: true,
+    cflags: [
+        "-DXXH_FORCE_ALIGN_CHECK=0",
+        "-DXXH_FORCE_MEMORY_ACCESS=0",
+        "-Wno-missing-prototypes",
+        "-fvisibility=hidden",
+    ],
+}
+
+rust_defaults {
+    name: "_util_rust_args",
+    vendor: true,
+    host_supported: true,
+    flags: [
+        "-Aclippy::identity_op",
+        "-Aclippy::len_zero",
+        "-Aclippy::manual_range_contains",
+        "-Aclippy::needless_range_loop",
+        "-Aclippy::not_unsafe_ptr_arg_deref",
+        "-Aclippy::redundant_field_names",
+        "-Aclippy::upper_case_acronyms",
+        "-Aclippy::vec_box",
+        "-Aclippy::write_with_newline",
+        "-Anon_snake_case",
+    ],
+}
+
+cc_library_static {
+    name: "libutil_rust_bindgen_c",
+    c_std: "c11",
+    vendor: true,
+    host_supported: true,
+    defaults: [
+        "util_rust_bindgen_c_c_flags",
+        "_trial_msvc",
+        "aosp_mesa3d_c_link_args",
+        "aosp_mesa3d_c_project_args",
+    ],
+    header_libs: [
+        "inc_include",
+        "inc_root",
+        "inc_util",
+        "inc_util_c11",
+    ] + select(os(), {
+        "android": [
+            "hwvulkan_headers",
+        ],
+        default: [],
+    }),
+    generated_headers: [
+        "shader_stats.h",
+        "u_format_gen.h",
+    ],
+    srcs: [
+        ":librustmod_bindgen_util_bindgen_h{.c}",
+    ],
+    static_libs: select((os(), soong_config_variable("aosp_mesa3d", "perfetto")), {
+        ("android", "true"): [
+            "libperfetto_client_experimental",
+        ],
+        (default, default): [],
+    }),
+    shared_libs: [
+        "libdrm",
+        "libzstd",
+    ] + select(os(), {
+        "android": [
+            "libcutils",
+            "libhardware",
+            "liblog",
+            "libnativewindow",
+            "libsync",
+            "libz",
+        ],
+        default: [],
+    }),
+}
+
+rust_bindgen {
+    name: "librustmod_bindgen_util_bindgen_h",
+    crate_name: "rustmod_bindgen_util_bindgen_h",
+    edition: "2021",
+    c_std: "c11",
+    wrapper_src: ":util_bindgen_h",
+    source_stem: "util_bindings",
+    vendor: true,
+    host_supported: true,
+    handle_static_inline: true,
+    static_inline_library: "libutil_rust_bindgen_c",
+    defaults: [
+        "aosp_mesa3d_c_project_args",
+    ],
+    header_libs: [
+        "inc_include",
+        "inc_util",
+        "librustmod_bindgen_util_bindgen_h_generated_headers",
+    ],
+    bindgen_flags: [
+        "--wrap-unsafe-ops",
+        "--raw-line",
+        "#![allow(clippy::all)]",
+        "--raw-line",
+        "#![allow(warnings)]",
+        "--raw-line",
+        "#![allow(unsafe_op_in_unsafe_fn)]",
+        "--allowlist-function",
+        "util_.*format_.*",
+        "--rustified-enum",
+        "pipe_format",
+        "--rustified-enum",
+        "util_format_layout",
+        "--allowlist-var",
+        "PIPE_FORMAT_.*",
+        "--no-prepend-enum-name",
+        "--clang-macro-fallback",
+        "--wrap-static-fns-suffix",
+        "_mesa_util_rs_extern",
+        "--allowlist-type",
+        "pipe_format",
+        "--allowlist-type",
+        "util_format_*",
+    ],
+    cflags: [
+        "-DXXH_FORCE_ALIGN_CHECK=0",
+        "-DXXH_FORCE_MEMORY_ACCESS=0",
+    ],
+}
+
+rust_proc_macro {
+    name: "libmesa_util_proc",
+    edition: "2021",
+    crate_root: "proc/lib.rs",
+    crate_name: "mesa_util_proc",
+    rustlibs: [
+        "libsyn",
+    ],
+}
+
+rust_library_rlib {
+    name: "libmesa_util",
+    edition: "2021",
+    crate_root: "lib.rs",
+    crate_name: "mesa_util",
+    vendor: true,
+    host_supported: true,
+    defaults: [
+        "_util_rust_args",
+        "rust_2024_lint_args",
+        "rust_global_args",
+    ],
+    rustlibs: [
+        "libmesa_util_bindings",
+    ],
+    static_libs: [
+        "libutil_rust_bindgen_c",
+    ],
+    target: {
+        host: {
+            compile_multilib: "64",
+        },
+    },
+}
+
+rust_library_rlib {
+    name: "libmesa_util_bindings",
+    edition: "2021",
+    crate_root: ":libmesa_util_bindings_structured_srcs{_structured/lib.rs}",
+    crate_name: "mesa_util_bindings",
+    vendor: true,
+    host_supported: true,
+    srcs: [
+        ":libmesa_util_bindings_structured_srcs{_structured/lib.rs}",
+        ":libmesa_util_bindings_structured_srcs{_structured/util_bindings.rs}",
+    ],
+    static_libs: [
+        "libutil_rust_bindgen_c",
+    ],
+    target: {
+        host: {
+            compile_multilib: "64",
+        },
+    },
+}

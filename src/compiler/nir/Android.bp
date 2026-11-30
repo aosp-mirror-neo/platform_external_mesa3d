@@ -491,7 +491,6 @@ cc_library_static {
         "nir_opt_frag_coord_to_pixel_coord.c",
         "nir_opt_fragdepth.c",
         "nir_opt_gcm.c",
-        "nir_opt_generate_bfi.c",
         "nir_opt_group_loads.c",
         "nir_opt_idiv_const.c",
         "nir_opt_if.c",
@@ -586,6 +585,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -596,16 +596,5 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }

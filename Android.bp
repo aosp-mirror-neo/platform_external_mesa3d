@@ -28,6 +28,15 @@ license {
     ],
 }
 
+cc_library_headers {
+    name: "inc_root",
+    vendor: true,
+    host_supported: true,
+    export_include_dirs: [
+        ".",
+    ],
+}
+
 cc_defaults {
     name: "_trial_c",
     vendor: true,
@@ -166,6 +175,7 @@ cc_defaults {
         "-DHAVE_SYSCONF",
         "-DHAVE_SYS_INOTIFY_H",
         "-DHAVE_SYS_SHM_H",
+        "-DHAVE_ZSTD",
         "-DHAVE___BUILTIN_ADD_OVERFLOW",
         "-DHAVE___BUILTIN_BSWAP32",
         "-DHAVE___BUILTIN_BSWAP64",
@@ -273,7 +283,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -284,7 +293,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -295,7 +303,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -377,6 +384,7 @@ cc_defaults {
         "-DHAVE_SYSCONF",
         "-DHAVE_SYS_INOTIFY_H",
         "-DHAVE_SYS_SHM_H",
+        "-DHAVE_ZSTD",
         "-DHAVE___BUILTIN_ADD_OVERFLOW",
         "-DHAVE___BUILTIN_BSWAP32",
         "-DHAVE___BUILTIN_BSWAP64",
@@ -477,7 +485,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -488,7 +495,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -499,7 +505,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],

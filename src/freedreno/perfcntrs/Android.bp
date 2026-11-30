@@ -136,6 +136,7 @@ cc_library_static {
             "libnativewindow",
             "libsync",
             "libz",
+            "libzstd",
         ],
         (default, default): [],
     }),

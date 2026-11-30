@@ -185,6 +185,7 @@ cc_library_shared {
         "libbase",
         "libdrm",
         "libutils",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -199,21 +200,18 @@ cc_library_shared {
     }) + select((arch(), os()), {
         ("x86_64", "linux_glibc"): [
             "hardware",
-            "libzstd",
             "log",
             "nativewindow",
             "sync",
         ],
         ("x86_64", "linux_musl"): [
             "hardware",
-            "libzstd",
             "log",
             "nativewindow",
             "sync",
         ],
         ("arm64", "linux_musl"): [
             "hardware",
-            "libzstd",
             "log",
             "nativewindow",
             "sync",

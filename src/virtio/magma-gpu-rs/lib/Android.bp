@@ -14,7 +14,7 @@ package {
     default_applicable_licenses: ["external_mesa3d_license"],
 }
 
-rust_library {
+rust_library_rlib {
     name: "libmagma_gpu",
     edition: "2021",
     crate_root: "lib.rs",

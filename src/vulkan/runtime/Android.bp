@@ -539,6 +539,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -550,17 +551,6 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }
 
@@ -649,6 +639,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -660,17 +651,6 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }
 
@@ -762,6 +742,7 @@ cc_library_static {
         "vk_graphics_state.c",
         "vk_image.c",
         "vk_log.c",
+        "vk_memory.c",
         "vk_meta_object_list.c",
         "vk_object.c",
         "vk_physical_device.c",
@@ -814,6 +795,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -825,17 +807,6 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }
 
@@ -951,6 +922,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -962,16 +934,5 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }
