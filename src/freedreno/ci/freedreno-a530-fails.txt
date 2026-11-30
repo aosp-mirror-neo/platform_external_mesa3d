@@ -31,7 +31,6 @@ spec@!opengl 1.0@depth-clear-precision-check,Fail
 spec@!opengl 1.1@polygon-mode,Fail
 spec@!opengl 1.4@gl-1.4-polygon-offset,Fail
 
-spec@!opengl 3.1@primitive-restart-xfb generated,Fail
 spec@!opengl 3.1@primitive-restart-xfb written,Fail
 
 spec@arb_draw_indirect@gl_vertexid used with gldrawarraysindirect,Fail
@@ -41,7 +40,6 @@ spec@arb_enhanced_layouts@linker@component-layout@vs-to-fs,Fail
 spec@arb_map_buffer_alignment@arb_map_buffer_alignment-map-invalidate-range,Fail
 spec@arb_point_sprite@arb_point_sprite-interactions 1.0,Fail
 spec@arb_texture_rectangle@1-1-linear-texture,Fail
-spec@arb_timer_query@query gl_timestamp,Fail
 spec@ext_framebuffer_object@fbo-alphatest-nocolor,Fail
 spec@ext_framebuffer_object@fbo-alphatest-nocolor-ff,Fail
 spec@ext_framebuffer_object@fbo-blending-snorm,Fail
@@ -82,20 +80,18 @@ glx@glx-read-back-after-swap -rgba,Fail
 glx@glx-read-back-after-swap,Fail
 spec@!opengl 1.1@large-tex,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-refcount,Fail
-spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_abgr1555,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_abgr16161616,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_abgr16161616f,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_abgr2101010,Fail
-spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_abgr4444,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_abgr8888,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_argb1555,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_argb2101010,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_argb4444,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_gr1616,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_gr88,Fail
+spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_rgb565,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_xbgr16161616,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_xbgr16161616f,Fail
-spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_xbgr2101010,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_xbgr8888,Fail
 spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_xrgb2101010,Fail
 spec@khr_texture_compression_astc@miptree-gl srgb,Fail
@@ -108,9 +104,6 @@ spec@khr_texture_compression_astc@sliced-3d-miptree-gles srgb,Fail
 spec@khr_texture_compression_astc@sliced-3d-miptree-gles srgb@sRGB decode,Fail
 spec@arb_shader_image_load_store@invalid,Crash
 spec@!opengl 1.5@gl-1.5-gen-buffers-unique,Crash
-spec@!opengl 1.0@rasterpos,Fail
-spec@!opengl 1.0@rasterpos@glsl_vs_fs_inputs_linked,Fail
-spec@!opengl 1.0@rasterpos@glsl_vs_fs_linked,Fail
 spec@arb_shader_image_load_store@qualifiers,Fail
 spec@arb_shader_image_load_store@qualifiers@r11f_g11f_b10f/permissive layout qualifiers/permissive access qualifiers/permissive binding test,Fail
 spec@arb_shader_image_load_store@qualifiers@r11f_g11f_b10f/permissive layout qualifiers/permissive access qualifiers/strict binding test,Fail
@@ -262,3 +255,86 @@ spec@ext_image_dma_buf_import@ext_image_dma_buf_import-sample_yuv420,Fail
 # New failures with ES CTS 3.2.13.0
 dEQP-GLES3.functional.fbo.blit.rect.nearest_consistency_out_of_bounds_mag_reverse_src_dst_y,Fail
 dEQP-GLES3.functional.fbo.blit.rect.nearest_consistency_out_of_bounds_min,Fail
+
+#
+# OpenCL (piglit "cl" profile), measured on a db820c
+#
+
+#Unexpected CL error: CL_SUCCESS 0
+#Expected CL error: CL_LINK_PROGRAM_FAILURE -17
+api@cllinkprogram,Fail
+
+#
+## freedreno issues:
+#
+#Error at data[0]
+custom@r600 create release buffer bug,Fail
+
+#Failed: return NULL if platform is not a valid platform
+api@clgetextensionfunctionaddressforplatform,Fail
+
+#
+## Not our problem:
+#
+# piglit asserts the full-profile minimums even on an EMBEDDED_PROFILE device:
+# CL_DEVICE_MAX_READ_IMAGE_ARGS: failed, expected at least 128, got 16
+# CL_DEVICE_IMAGE_MAX_ARRAY_SIZE: failed, expected at least 2048, got 256
+api@clgetdeviceinfo,Fail
+
+# broken piglit test (doesn't account for FTZ)
+program@execute@builtin@builtin-float-nextafter-1.0.generated,Fail
+program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float1,Fail
+program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float16,Fail
+program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float2,Fail
+program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float4,Fail
+program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float8,Fail
+
+# (file=input,line=0,column=0,index=0): Unresolved external reference to "_Z21convert_char4_sat_rteDv4_i".
+program@execute@vector-conversion,Fail
+
+# broken piglit test (doesn't account for FTZ): a530 has no CL_FP_DENORM, so
+# the as_half((short)64) subnormal is flushed to zero
+program@execute@amdgcn-f16-inline-immediates,Fail
+program@execute@amdgcn-f16-inline-immediates@add integer 64,Fail
+
+# piglit runs at CL_DEVICE_MAX_WORK_GROUP_SIZE without checking the kernel's
+# CL_KERNEL_WORK_GROUP_SIZE, which its register footprint holds below that:
+# Unexpected CL error: CL_INVALID_WORK_GROUP_SIZE -54
+program@run kernel with max work item sizes,Fail
+
+#
+# OpenCL-CTS (quick profile), measured on a db820c
+#
+
+API,Fail
+API@get_image1d_array_info,Fail
+
+# https://github.com/KhronosGroup/OpenCL-CTS/issues/2765
+Basic,Fail
+Basic@bufferreadwriterect,Fail
+
+# 1D and 2D image kernels partially fail
+Images (Kernel 1D float),Fail
+Images (Kernel 1D float)@1D,Fail
+Images (Kernel 1D float)@1Darray,Fail
+Images (Kernel 1D int),Fail
+Images (Kernel 1D int)@1D,Fail
+Images (Kernel 1D int)@1Darray,Fail
+Images (Kernel 1D uint),Fail
+Images (Kernel 1D uint)@1D,Fail
+Images (Kernel 1D uint)@1Darray,Fail
+Images (Kernel 2D float),Fail
+Images (Kernel 2D float)@2D,Fail
+Images (Kernel 2D float)@2Darray,Fail
+Images (Kernel 2D int),Fail
+Images (Kernel 2D int)@2D,Fail
+Images (Kernel 2D int)@2Darray,Fail
+Images (Kernel 2D uint),Fail
+Images (Kernel 2D uint)@2D,Fail
+Images (Kernel 2D uint)@2Darray,Fail
+
+
+# float controls?  (same three on a618 and a660)
+SPIRV new,Fail
+SPIRV new@op_neg_half,Fail
+SPIRV new@op_spec_constant_half_simple,Fail

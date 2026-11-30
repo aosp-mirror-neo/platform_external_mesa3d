@@ -43,6 +43,16 @@ fn init_info_from_nir(
             point_mode: info_tess.point_mode(),
             ccw: info_tess.ccw(),
         };
+    let uses_ttu = nir.info.ray_queries > 0
+        || matches!(
+            nir.info.stage(),
+            MESA_SHADER_RAYGEN
+                | MESA_SHADER_ANY_HIT
+                | MESA_SHADER_CLOSEST_HIT
+                | MESA_SHADER_MISS
+                | MESA_SHADER_INTERSECTION
+                | MESA_SHADER_CALLABLE
+        );
     ShaderInfo {
         max_warps_per_sm: 0,
         num_gprs: 0,
@@ -59,6 +69,7 @@ fn init_info_from_nir(
         writes_global_mem: false,
         // TODO: handle this.
         uses_fp64: false,
+        uses_ttu,
         stage: match nir.info.stage() {
             MESA_SHADER_COMPUTE => {
                 ShaderStageInfo::Compute(ComputeShaderInfo {
@@ -2975,8 +2986,12 @@ impl<'a> ShaderFromNir<'a> {
                 let out_of_bounds = self.get_src(&srcs[2]);
 
                 let data = self.get_src(&srcs[3]);
+
+                let comps = intrin.num_components;
+                assert!(srcs[3].bit_size() == 32);
+                assert!(comps == 1 || comps == 2 || comps == 4);
                 let image_access =
-                    ImageAccess::Formatted(ChannelMask::new(0xf));
+                    ImageAccess::Formatted(ChannelMask::for_comps(comps));
 
                 let flags = intrin.flags();
                 let offset_mode = match flags {
@@ -4190,6 +4205,41 @@ impl<'a> ShaderFromNir<'a> {
                 }
 
                 self.set_dst(&intrin.def, dst);
+            }
+            nir_intrinsic_ttuopen_nv => {
+                let flags = intrin.flags();
+                debug_assert!(flags == 0 || flags == 1);
+
+                b.push_op(OpTtuOpen { dual: flags != 0 });
+            }
+            nir_intrinsic_ttust_nv => {
+                let data_low = self.get_src(&srcs[0]);
+                let data_high = self.get_src(&srcs[1]);
+                let offset = u16::try_from(intrin.base()).unwrap();
+
+                b.push_op(OpTtuSt {
+                    srcs: [data_low, data_high],
+                    offset,
+                });
+            }
+            nir_intrinsic_ttuld_nv => {
+                let dst = b.alloc_ssa_vec(RegFile::GPR, 4);
+                let offset = u16::try_from(intrin.base()).unwrap();
+                let flags = intrin.flags();
+                debug_assert!(flags == 0 || flags == 1);
+
+                b.push_op(OpTtuLd {
+                    dsts: [
+                        SSARef::try_from(&dst[0..2]).unwrap().into(),
+                        SSARef::try_from(&dst[2..4]).unwrap().into(),
+                    ],
+                    offset,
+                    close: flags != 0,
+                });
+                self.set_dst(&intrin.def, dst);
+            }
+            nir_intrinsic_ttugo_nv => {
+                b.push_op(OpTtuGo {});
             }
             _ => panic!(
                 "Unsupported intrinsic instruction: {}",

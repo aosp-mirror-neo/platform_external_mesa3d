@@ -262,7 +262,7 @@ jay_partition_grf(jay_shader *shader)
 
    if (shader->stage == MESA_SHADER_VERTEX) {
       payload_4[0] = 1;
-      payload_4[1] = shader->prog_data->vue.urb_read_length * 8;
+      payload_4[1] = shader->info.vue.urb_read_length * 8;
       payload_u[1] = shader->push_grfs;
       eot_4 = 16;
    } else if (shader->stage == MESA_SHADER_TASK ||
@@ -274,8 +274,8 @@ jay_partition_grf(jay_shader *shader)
    } else if (shader->stage == MESA_SHADER_TESS_CTRL) {
       payload_4[0] =
          1 +
-         shader->prog_data->tcs.include_primitive_id +
-         (shader->prog_data->tcs.input_vertices ?: BRW_MAX_TCS_INPUT_VERTICES);
+         shader->info.tcs.include_primitive_id +
+         (shader->info.tcs.input_vertices ?: BRW_MAX_TCS_INPUT_VERTICES);
       payload_u[1] = shader->push_grfs;
       eot_4 = 16;
    } else if (shader->stage == MESA_SHADER_GEOMETRY) {
@@ -292,21 +292,21 @@ jay_partition_grf(jay_shader *shader)
        * Note that even though ICP URB input handles are technically optional,
        * we always enable them anyway.
        */
-      unsigned urb_push_size = shader->prog_data->vue.urb_read_length *
+      unsigned urb_push_size = shader->info.vue.urb_read_length *
                                8 *
-                               shader->prog_data->gs.vertices_in;
+                               shader->info.gs.vertices_in;
 
       unsigned prim_id_size =
-         (shader->prog_data->gs.include_primitive_id ? 1 : 0);
+         (shader->info.gs.include_primitive_id ? 1 : 0);
 
-      if (shader->prog_data->gs.invocations == 1) {
-         unsigned urb_icp_size = shader->prog_data->gs.vertices_in;
+      if (shader->info.gs.invocations == 1) {
+         unsigned urb_icp_size = shader->info.gs.vertices_in;
          payload_4[0] = 1 + prim_id_size + urb_icp_size;
          payload_u[1] = shader->push_grfs;
          payload_4[1] = urb_push_size;
       } else {
          payload_4[0] = 1 + prim_id_size;
-         payload_u[1] = shader->prog_data->gs.vertices_in + shader->push_grfs;
+         payload_u[1] = shader->info.gs.vertices_in + shader->push_grfs;
          payload_4[1] = urb_push_size;
       }
       eot_4 = 16;
@@ -422,7 +422,7 @@ jay_partition_grf(jay_shader *shader)
 
       hw_grfs =
          intel_vrt_register_file_size(shader->devinfo,
-                                      shader->prog_data->base.source_hash,
+                                      shader->info.source_hash,
                                       MAX2(uniform_grfs + estimate_nonunif_grf,
                                            96));
 
@@ -553,7 +553,7 @@ jay_partition_grf(jay_shader *shader)
    build_partition(shader, hw_grfs, reserve_acc01, blocks, ARRAY_SIZE(blocks));
 
    /* By construction of our partition, the entire GRF is used. */
-   shader->prog_data->base.grf_used = hw_grfs;
+   shader->info.grf_used = hw_grfs;
 
    /* Spill as needed to fit within the partition we picked. */
    jay_foreach_function(shader, f) {

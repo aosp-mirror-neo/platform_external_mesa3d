@@ -158,7 +158,7 @@ to_gen_operand(jay_function *f,
          if ((I->type == JAY_TYPE_F16 && !jay_type_is_any_float(src0_type)) ||
              (src0_type == JAY_TYPE_F16 && !jay_type_is_any_float(I->type))) {
             assert(jay_num_values(d) == 1 && "must not vectorize HF<->Int");
-            R = gen_restride(R, 8, 2, 4);
+            R = gen_restride(R, 4, 2, 2);
          }
 
          /* Packed floats have restrictions on mixed sizes.  Use <2>. */
@@ -355,6 +355,7 @@ static const struct {
    OP(SHR_ODD_SUBSPANS_BY_4, SHR, 1),
    OP(SHR, SHR, 2),
    OP(MOV_INDIRECT, MOV, 2),
+   OP(MOVI, MOVI, 2),
    OP(SYNC, SYNC, 1),
    OP(WHILE, WHILE, 0),
    OP(XOR, XOR, 2),
@@ -446,7 +447,16 @@ emit(struct jay_codegen *jc,
       break;
 
    case JAY_OPCODE_SYNC:
-      gen->src[0] = gen_restride(gen->src[0], 0, 1, 0);
+      /* Use gen_null() as-is which leaves the type zeroed. This is necessary to
+       * compact syncs, but it is invalid for instructions that respect the
+       * type, so this is the simplest solution.
+       */
+      if (jay_is_null(I->src[0])) {
+         gen->src[0] = gen_null();
+      } else {
+         gen->src[0] = gen_restride(gen->src[0], 0, 1, 0);
+      }
+
       gen->sync.func = (gen_sync_func) jay_sync_op(I);
       break;
 
@@ -618,6 +628,26 @@ emit(struct jay_codegen *jc,
       }
       break;
 
+   case JAY_OPCODE_MOVI: {
+      unsigned base_B = jay_reg_offset_B(f->shader, I->src[0]);
+      unsigned grf_size = jc->devinfo->grf_size;
+
+      assert(jay_type_size_bits(I->type) == 32);
+      /* a0.n[5:0] + imm[5:0] wraps within the GRF, so the data must not
+       * cross a GRF boundary.
+       */
+      assert(base_B % grf_size + 4 * f->shader->dispatch_width <= grf_size);
+
+      gen->src[0] = gen_grf(0, I->src[1].reg);
+      gen->src[0].type = GEN_TYPE_UD;
+      gen->src[0].indirect = true;
+      gen->src[0].addr_imm = 0;
+      gen->src[0] = gen_restride(gen->src[0], 1, 1, 0);
+      assert(base_B <= UINT16_MAX);
+      gen->src[1] = gen_imm_uw(base_B);
+      break;
+   }
+
    case JAY_OPCODE_HALT:
       if (jay_halt_predicate_all(I)) {
          assert(I->predication);
@@ -690,13 +720,14 @@ emit(struct jay_codegen *jc,
    }
 }
 
-struct jay_shader_bin *
+intel_shader_bin *
 jay_to_binary(jay_shader *s,
               void *const_data,
               size_t const_data_size,
               bool debug)
 {
-   struct jay_shader_bin *bin = rzalloc(s, struct jay_shader_bin);
+   intel_shader_bin *bin = rzalloc(s, intel_shader_bin);
+   bin->info = s->info;
    void *mem_ctx = ralloc_context(NULL);
 
    int total_gen_insts = 0;
@@ -753,7 +784,6 @@ jay_to_binary(jay_shader *s,
    util_dynarray_init(&jc.loop_stack, mem_ctx);
    util_dynarray_init(&jc.relocs, bin);
 
-   struct brw_stage_prog_data *prog_data = &s->prog_data->base;
    int code_size;
 
    /* TODO: Multifunction properly */
@@ -870,21 +900,20 @@ jay_to_binary(jay_shader *s,
       }
    }
 
-   assert(prog_data->const_data_size == 0);
+   assert(bin->info.const_data_size == 0);
    if (const_data_size > 0) {
       unsigned offset = align(jc.output_size, 32);
       assert(offset + const_data_size <= output_capacity);
       memcpy(jc.output + offset, const_data, const_data_size);
       jc.output_size = offset + const_data_size;
-      prog_data->const_data_size = const_data_size;
-      prog_data->const_data_offset = offset;
+      bin->info.const_data_size = const_data_size;
+      bin->info.const_data_offset = offset;
    }
 
-   prog_data->relocs = jc.relocs.data;
-   prog_data->num_relocs = num_relocs;
-
-   bin->kernel = (const uint32_t *) jc.output;
-   bin->size = jc.output_size;
+   bin->code = jc.output;
+   bin->code_size = jc.output_size;
+   bin->relocs = jc.relocs.data;
+   bin->num_relocs = num_relocs;
 
    ralloc_free(mem_ctx);
    return bin;

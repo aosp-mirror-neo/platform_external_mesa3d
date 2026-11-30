@@ -272,7 +272,6 @@ radv_optimize_nir_algebraic_early(nir_shader *nir)
       NIR_PASS(progress, nir, nir_opt_peephole_select, &peephole_select_options);
       NIR_PASS(_, nir, nir_opt_undef);
       NIR_PASS(_, nir, nir_opt_phi_to_bool);
-      NIR_PASS(_, nir, nir_opt_generate_bfi);
       NIR_PASS(progress, nir, nir_opt_remove_phis);
       NIR_PASS(progress, nir, nir_opt_dead_cf);
       NIR_PASS(progress, nir, nir_opt_algebraic);
@@ -834,6 +833,7 @@ radv_shader_spirv_to_nir(const struct radv_compiler_info *compiler_info, struct 
 
    if (stage->key.descriptor_heap) {
       const vk_nir_lower_descriptor_heaps_options heap_options = {
+         .max_push_data_size = MAX_PUSH_CONSTANTS_SIZE,
          .lower_shader_record_index_to_non_uniform = true,
       };
 

@@ -871,7 +871,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_image_deref_load_param_intel:
    case nir_intrinsic_image_heap_load_param_intel:
    case nir_intrinsic_image_load_raw_intel:
-   case nir_intrinsic_load_buffer_ptr_deref:
+   case nir_intrinsic_load_heap_descriptor_deref:
    case nir_intrinsic_get_ubo_size:
    case nir_intrinsic_load_ssbo_address:
    case nir_intrinsic_load_global_bounded:
@@ -916,7 +916,8 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_smp_raw_pco:
    case nir_intrinsic_pack_pco:
    case nir_intrinsic_pck_prog_pco:
-   case nir_intrinsic_unpack_pco: {
+   case nir_intrinsic_unpack_pco:
+   case nir_intrinsic_is_null_descriptor: {
       unsigned num_srcs = nir_intrinsic_infos[instr->intrinsic].num_srcs;
       for (unsigned i = 0; i < num_srcs; i++) {
          if (src_divergent(instr->src[i], state)) {
@@ -1143,6 +1144,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_ipa_nv:
    case nir_intrinsic_ldtram_nv:
    case nir_intrinsic_cmat_muladd_nv:
+   case nir_intrinsic_ttuld_nv:
    case nir_intrinsic_printf:
    case nir_intrinsic_abort:
    case nir_intrinsic_load_gs_header_ir3:

@@ -4289,28 +4289,6 @@ end_command_buffer(struct anv_cmd_buffer *cmd_buffer,
                                    ANV_PIPE_UNTYPED_DATAPORT_CACHE_FLUSH_BIT,
                                    "end render command buffer L1/L2 flush");
       }
-
-      /* Clear transform feedback & vertex buffers to make sure a following
-       * command buffer doesn't pull those addresses and leads to a pagefault.
-       */
-      if (anv_cmd_buffer_is_render_queue(cmd_buffer)) {
-         uint32_t vb_emit = 0;
-         for (uint32_t i = 0; i < ARRAY_SIZE(cmd_buffer->state.gfx.vertex_bindings); i++) {
-            struct anv_vertex_binding *binding =
-               &cmd_buffer->state.gfx.vertex_bindings[i];
-
-            if (binding->size > 0) {
-               binding->size = 0;
-               vb_emit |= BITFIELD_BIT(i);
-            }
-         }
-         if (vb_emit)
-            genX(cmd_buffer_emit_vertex_buffers)(cmd_buffer, vb_emit);
-
-         memset(&cmd_buffer->state.gfx.xfb_bindings, 0,
-                sizeof(cmd_buffer->state.gfx.xfb_bindings));
-         genX(cmd_buffer_emit_xfb_buffers)(cmd_buffer);
-      }
    }
 
    /* Flush any in-progress CCS/MCS operations in preparation for chaining. */
@@ -6975,6 +6953,37 @@ void genX(CmdBeginRendering)(
    /****** We can now start emitting code to begin the render pass ******/
 
    gfx->dirty |= ANV_CMD_DIRTY_RENDER_TARGETS;
+
+   /* The Vulkan spec says about vkCmdSetRenderingAttachmentLocations() that :
+    *
+    *   "Until this command is called, mappings in the command buffer state
+    *    are treated as each color attachment specified in vkCmdBeginRendering
+    *    having a location equal to its index in
+    *    VkRenderingInfo::pColorAttachments. This state is reset whenever
+    *    vkCmdBeginRendering is called."
+    *
+    * Similarly for vkCmdSetRenderingInputAttachmentIndicesKHR() :
+    *
+    *   "Until this command is called, mappings in the command buffer state
+    *    are treated as each color attachment specified in vkCmdBeginRendering
+    *    mapping to subpass inputs with a InputAttachmentIndex equal to its
+    *    index in VkRenderingInfo::pColorAttachments, and depth/stencil
+    *    attachments mapping to input attachments without these decorations.
+    *    This state is reset whenever vkCmdBeginRendering is called."
+    *
+    * Reset both here.
+    */
+   vk_cmd_set_rendering_attachment_locations(
+      &cmd_buffer->vk, &(VkRenderingAttachmentLocationInfoKHR) {
+         .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_LOCATION_INFO_KHR,
+         .colorAttachmentCount = MAX_RTS,
+      });
+   vk_common_CmdSetRenderingInputAttachmentIndicesKHR(
+      commandBuffer,
+      &(VkRenderingInputAttachmentIndexInfoKHR) {
+         .sType = VK_STRUCTURE_TYPE_RENDERING_INPUT_ATTACHMENT_INDEX_INFO_KHR,
+         .colorAttachmentCount = pRenderingInfo->colorAttachmentCount,
+      });
 
    /* It is possible to start a render pass with an old pipeline.  Because the
     * render pass and subpass index are both baked into the pipeline, this is

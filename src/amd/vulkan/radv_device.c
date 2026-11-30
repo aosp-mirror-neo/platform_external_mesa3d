@@ -97,6 +97,8 @@ radv_device_init_border_color(struct radv_device *device)
 
    radv_rmv_log_border_color_palette_create(device, device->border_color_data.bo);
 
+   mtx_init(&device->border_color_data.mutex, mtx_plain);
+
    result = device->ws->buffer_make_resident(device->ws, device->border_color_data.bo, true);
    if (result != VK_SUCCESS)
       return vk_error(device, result);
@@ -104,7 +106,6 @@ radv_device_init_border_color(struct radv_device *device)
    device->border_color_data.colors_gpu_ptr = radv_buffer_map(device->ws, device->border_color_data.bo);
    if (!device->border_color_data.colors_gpu_ptr)
       return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
-   mtx_init(&device->border_color_data.mutex, mtx_plain);
 
    return VK_SUCCESS;
 }
@@ -1473,8 +1474,7 @@ radv_destroy_device(struct radv_device *device, const VkAllocationCallbacks *pAl
 
    radv_device_finish_notifier(device);
    radv_device_finish_vs_prologs(device);
-   if (device->ps_epilogs.ops)
-      radv_shader_part_cache_finish(device, &device->ps_epilogs);
+   radv_shader_part_cache_finish(device, &device->ps_epilogs);
    radv_device_finish_border_color(device);
    radv_device_finish_vrs_image(device);
 
@@ -1679,7 +1679,7 @@ radv_CreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCr
    if (video_dec_queue && video_enc_queue && pdev->info.ip[AMD_IP_VCN_ENC].num_instances > 1) {
       result = device->ws->ctx_create(device->ws, RADEON_CTX_PRIORITY_MEDIUM, &device->hw_vcn_enc_ctx);
       if (result != VK_SUCCESS)
-         return result;
+         goto fail;
    }
 
    uint32_t total_queue_count = 0;
@@ -1787,14 +1787,7 @@ radv_CreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCr
          goto fail;
    }
 
-   if (device->vk.enabled_features.graphicsPipelineLibrary || device->vk.enabled_features.shaderObject ||
-       device->vk.enabled_features.extendedDynamicState ||
-       device->vk.enabled_features.extendedDynamicState3ColorBlendEnable ||
-       device->vk.enabled_features.extendedDynamicState3ColorWriteMask ||
-       device->vk.enabled_features.extendedDynamicState3AlphaToCoverageEnable ||
-       device->vk.enabled_features.extendedDynamicState3ColorBlendEquation ||
-       device->vk.enabled_features.extendedDynamicState3RasterizationSamples)
-      radv_shader_part_cache_init(&device->ps_epilogs, &ps_epilog_ops);
+   radv_shader_part_cache_init(&device->ps_epilogs, &ps_epilog_ops);
 
    if (pdev->info.has_zero_index_buffer_bug || device->compiler_info.key.mitigate_smem_oob) {
       result = radv_bo_create(
@@ -1917,8 +1910,13 @@ radv_GetDeviceImageMemoryRequirements(VkDevice device, const VkDeviceImageMemory
       radv_image_create(device, &(struct radv_image_create_info){.vk_info = pInfo->pCreateInfo}, NULL, &image, true);
    assert(result == VK_SUCCESS);
 
+   VkImagePlaneMemoryRequirementsInfo plane_info = {
+      .sType = VK_STRUCTURE_TYPE_IMAGE_PLANE_MEMORY_REQUIREMENTS_INFO,
+      .planeAspect = pInfo->planeAspect,
+   };
    VkImageMemoryRequirementsInfo2 info2 = {
       .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2,
+      .pNext = radv_image_from_handle(image)->disjoint ? &plane_info : NULL,
       .image = image,
    };
 

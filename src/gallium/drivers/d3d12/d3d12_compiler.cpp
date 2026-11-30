@@ -50,21 +50,18 @@
 #include "dxil_validator.h"
 #endif
 
-static uint32_t
-resource_dimension(enum glsl_sampler_dim dim)
+/* This driver never creates multisampled UAVs, and d3d12_init_null_uavs() has
+ * no handle for one. MS images can't be bound either, so keep the invalid
+ * fallback instead of a zero null UAV handle.
+ */
+static enum dxil_resource_kind
+image_resource_kind(const struct glsl_type *type)
 {
-   switch (dim) {
-   case GLSL_SAMPLER_DIM_1D:
-      return RESOURCE_DIMENSION_TEXTURE1D;
-   case GLSL_SAMPLER_DIM_2D:
-      return RESOURCE_DIMENSION_TEXTURE2D;
-   case GLSL_SAMPLER_DIM_3D:
-      return RESOURCE_DIMENSION_TEXTURE3D;
-   case GLSL_SAMPLER_DIM_CUBE:
-      return RESOURCE_DIMENSION_TEXTURECUBE;
-   default:
-      return RESOURCE_DIMENSION_UNKNOWN;
-   }
+   enum dxil_resource_kind kind = dxil_get_resource_kind(type);
+   if (kind == DXIL_RESOURCE_KIND_TEXTURE2DMS ||
+       kind == DXIL_RESOURCE_KIND_TEXTURE2DMS_ARRAY)
+      return DXIL_RESOURCE_KIND_INVALID;
+   return kind;
 }
 
 static bool
@@ -164,19 +161,27 @@ compile_nir(struct d3d12_context *ctx, struct d3d12_shader_selector *sel,
       auto type_no_array = glsl_without_array(var->type);
       if (glsl_type_is_texture(type_no_array)) {
          unsigned count = glsl_type_is_array(var->type) ? glsl_get_aoa_size(var->type) : 1;
+         enum dxil_resource_kind kind = dxil_get_resource_kind(type_no_array);
+         assert(kind < ARRAY_SIZE(screen->null_srvs));
          for (unsigned i = 0; i < count; ++i) {
-            shader->srv_bindings[var->data.binding + i].dimension = resource_dimension(glsl_get_sampler_dim(type_no_array));
+            shader->srv_bindings[var->data.binding + i].dimension = kind;
          }
          shader->begin_srv_binding = MIN2(var->data.binding, shader->begin_srv_binding);
          shader->end_srv_binding = MAX2(var->data.binding + count, shader->end_srv_binding);
       }
+      /* Match nir_to_dxil() sampler emission so texture-only shaders
+       * (e.g. texel fetches or queries) avoid redundant sampler table updates.
+       */
+      if (glsl_type_get_sampler_count(var->type) > 0)
+         shader->has_samplers = true;
    }
 
    nir_foreach_image_variable(var, nir) {
-      auto type_no_array = glsl_without_array(var->type);
       unsigned count = glsl_type_is_array(var->type) ? glsl_get_aoa_size(var->type) : 1;
+      enum dxil_resource_kind kind = image_resource_kind(var->type);
+      assert(kind < ARRAY_SIZE(screen->null_uavs));
       for (unsigned i = 0; i < count; ++i) {
-         shader->uav_bindings[var->data.driver_location + i].dimension = resource_dimension(glsl_get_sampler_dim(type_no_array));
+         shader->uav_bindings[var->data.driver_location + i].dimension = kind;
       }
    }
 
@@ -609,7 +614,7 @@ d3d12_compare_varying_info(const d3d12_varying_info *expect, const d3d12_varying
       return true;
    }
 
-   return !memcmp(expect->slots, have->slots, sizeof(expect->slots[0]) * expect->max);
+   return !memcmp(expect->slots, have->slots, sizeof(expect->slots[0]) * (expect->max + 1));
 }
 
 
@@ -909,10 +914,10 @@ d3d12_fill_shader_key(struct d3d12_selection_context *sel_ctx,
 
    if (next) {
       if (stage == MESA_SHADER_TESS_CTRL)
-         key->hs.next_patch_inputs = next->initial->info.patch_outputs_read;
+         key->hs.next_patch_inputs = next->initial->info.patch_inputs_read;
       key->next_varying_inputs = next->initial->info.inputs_read;
       if (BITSET_TEST(next->initial->info.system_values_read, SYSTEM_VALUE_PRIMITIVE_ID))
-         key->next_varying_inputs |= VARYING_SLOT_PRIMITIVE_ID;
+         key->next_varying_inputs |= VARYING_BIT_PRIMITIVE_ID;
       key->next_has_frac_inputs = next->has_frac_inputs;
       key->next_varying_frac_inputs = next->varying_frac_inputs;
    }
@@ -1381,13 +1386,17 @@ d3d12_create_shader_impl(struct d3d12_context *ctx,
    nir_foreach_variable_with_modes(var, nir, nir_var_shader_in) {
       if (var->data.location >= VARYING_SLOT_VAR0 && var->data.location_frac) {
          sel->has_frac_inputs = 1;
-         BITSET_SET(sel->varying_frac_inputs, (var->data.location - VARYING_SLOT_VAR0) * 4 + var->data.location_frac);
+         BITSET_SET(sel->varying_frac_inputs,
+                    (var->data.location - VARYING_SLOT_VAR0) *
+                    DXIL_IO_ROW_COMPONENTS + var->data.location_frac);
       }
    }
    nir_foreach_variable_with_modes(var, nir, nir_var_shader_out) {
       if (var->data.location >= VARYING_SLOT_VAR0 && var->data.location_frac) {
          sel->has_frac_outputs = 1;
-         BITSET_SET(sel->varying_frac_outputs, (var->data.location - VARYING_SLOT_VAR0) * 4 + var->data.location_frac);
+         BITSET_SET(sel->varying_frac_outputs,
+                    (var->data.location - VARYING_SLOT_VAR0) *
+                    DXIL_IO_ROW_COMPONENTS + var->data.location_frac);
       }
    }
 

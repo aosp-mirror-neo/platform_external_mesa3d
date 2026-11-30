@@ -599,6 +599,8 @@ Intel driver environment variables
       print information about the driver's heaps (ANV only)
    ``hex``
       print instruction hex dump with the disassembly
+   ``internal``
+      include internal shaders in shader dumps and ``mda`` archives
    ``l3``
       emit messages about the new L3 state during transitions
    ``mda``
@@ -974,6 +976,10 @@ Intel driver environment variables
    ``PID`` is the process ID. If directory creation fails, use the current
    directory.
 
+   Archives being written have a unique ``.tmp-XXXXXX`` suffix before
+   ``.mda.tar`` and are renamed to their final names when closed. Incomplete
+   archives keep their temporary names and can still be inspected with ``mda``.
+
 .. envvar:: MDA_PREFIX
 
    Prefix added to the mda.tar filenames generated when using INTEL_DEBUG=mda.
@@ -1330,6 +1336,8 @@ Rusticl environment variables
    - ``perfspam`` same as perf, but doesn't skip same warnings
    - ``program`` dumps compilation logs to stderr
    - ``sync`` waits on the GPU to complete after every event
+   - ``untyped_pointers`` enables support for SPV_KHR_untyped_pointers
+   - ``use_llvm_spirv_target`` uses the LLVM SPIR-V target instead of the SPIRV-LLVM-Translator
    - ``validate`` validates any internally generated SPIR-Vs, e.g. through compiling OpenCL C code
 
 .. envvar:: RUSTICL_MAX_WORK_GROUPS
@@ -2493,6 +2501,19 @@ IR3 shader debug environment variables
       Don't use alias.tex
    ``noaliasrt``
       Don't use alias.rt
+
+Earthqaic driver environment variables
+--------------------------------------
+
+.. envvar:: EARTHQAIC_DEBUG
+
+   Debug flags for the Earthqaic driver.
+
+.. envvar:: EARTHQAIC_PATH
+
+   Earthqaic contains build artifacts that are required at runtime. These
+   artifacts are stored in the build directoy: build/src/gallium/drivers/earthqaic.
+   This environment variable overrides the baked-in build directory.
 
 ----
 

@@ -1848,6 +1848,10 @@ VkResult ResourceTracker::on_vkEnumerateDeviceExtensionProperties(
         "VK_KHR_maintenance8",
         "VK_KHR_maintenance9",
         "VK_GOOGLE_display_timing",
+
+        // Compute / ML
+        "VK_KHR_cooperative_matrix",
+        "VK_KHR_shader_bfloat16",
     };
 
     if (supportsGuestCapabilities()) {
@@ -2262,8 +2266,12 @@ void ResourceTracker::on_vkGetPhysicalDeviceProperties2(void* context,
         }
     }
 
-    // Overwrite device type and driver properties
-    pProperties->properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU;
+    // Preserve the host physical device type (e.g. integrated vs. discrete) so callers
+    // can apply appropriate memory and batching heuristics, while reporting CPU
+    // renderers as virtual GPUs.
+    if (pProperties->properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+        pProperties->properties.deviceType = VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU;
+    }
     pProperties->properties.driverVersion = vk_get_driver_version();
 
     const char* transport_name = instance ? "Virtio-GPU GFXStream" : "Goldfish GFXStream";
@@ -6122,17 +6130,36 @@ VkResult ResourceTracker::on_vkGetSemaphoreFdKHR(void* context, VkResult, VkDevi
             *pFd = (int)osHandle;
             return VK_SUCCESS;
         } else if (mFeatureInfo.hasVirtioGpuNativeSync) {
-            uint64_t syncId = ++mAtomicId;
-            int64_t osHandle = -1;
-
-            VkResult result = enc->vkGetSemaphoreGOOGLE(device, pGetFdInfo->semaphore, syncId,
-                                                        true /* do lock */);
-            if (result != VK_SUCCESS) {
-                mesa_loge("unable to get the semaphore");
-                return result;
+            VK_FROM_HANDLE(gfxstream_vk_semaphore, semInfo, pGetFdInfo->semaphore);
+            if (!semInfo) return VK_ERROR_OUT_OF_HOST_MEMORY;
+            if (semInfo->isTimeline) {
+                mesa_loge("SYNC_FD export is not supported for timeline semaphores");
+                return VK_ERROR_FEATURE_NOT_PRESENT;
             }
 
-            result = createFence(device, syncId, osHandle);
+            uint64_t syncId = 0;
+            int64_t osHandle = -1;
+
+            if (mHostSupportsSemaphoreSyncFdExport.load(std::memory_order_relaxed)) {
+                syncId = ++mAtomicId;
+                VkResult result = enc->vkGetSemaphoreGOOGLE(device, pGetFdInfo->semaphore, syncId,
+                                                            true /* do lock */);
+                if (result == VK_ERROR_FEATURE_NOT_PRESENT) {
+                    if (mHostSupportsSemaphoreSyncFdExport.exchange(false,
+                                                                    std::memory_order_relaxed)) {
+                        mesa_logw(
+                            "Host does not support vkGetSemaphoreGOOGLE without externalSync; "
+                            "falling back to immediate sync_file export");
+                    }
+                    // Pass 0 so older hosts skip VkFence unboxing and signal immediately.
+                    syncId = 0;
+                } else if (result != VK_SUCCESS) {
+                    mesa_loge("unable to get the semaphore");
+                    return result;
+                }
+            }
+
+            VkResult result = createFence(device, syncId, osHandle);
             if (result != VK_SUCCESS) {
                 mesa_loge("Failed to export sync handle for semaphore!");
                 return result;

@@ -331,30 +331,6 @@ brw_device_blake3(char *hex,
 }
 
 unsigned
-brw_prog_data_size(mesa_shader_stage stage)
-{
-   static const size_t stage_sizes[] = {
-      [MESA_SHADER_VERTEX]       = sizeof(struct brw_vs_prog_data),
-      [MESA_SHADER_TESS_CTRL]    = sizeof(struct brw_tcs_prog_data),
-      [MESA_SHADER_TESS_EVAL]    = sizeof(struct brw_tes_prog_data),
-      [MESA_SHADER_GEOMETRY]     = sizeof(struct brw_gs_prog_data),
-      [MESA_SHADER_FRAGMENT]     = sizeof(struct brw_fs_prog_data),
-      [MESA_SHADER_COMPUTE]      = sizeof(struct brw_cs_prog_data),
-      [MESA_SHADER_TASK]         = sizeof(struct brw_task_prog_data),
-      [MESA_SHADER_MESH]         = sizeof(struct brw_mesh_prog_data),
-      [MESA_SHADER_RAYGEN]       = sizeof(struct brw_bs_prog_data),
-      [MESA_SHADER_ANY_HIT]      = sizeof(struct brw_bs_prog_data),
-      [MESA_SHADER_CLOSEST_HIT]  = sizeof(struct brw_bs_prog_data),
-      [MESA_SHADER_MISS]         = sizeof(struct brw_bs_prog_data),
-      [MESA_SHADER_INTERSECTION] = sizeof(struct brw_bs_prog_data),
-      [MESA_SHADER_CALLABLE]     = sizeof(struct brw_bs_prog_data),
-      [MESA_SHADER_KERNEL]       = sizeof(struct brw_cs_prog_data),
-   };
-   assert((int)stage >= 0 && stage < ARRAY_SIZE(stage_sizes));
-   return stage_sizes[stage];
-}
-
-unsigned
 brw_prog_key_size(mesa_shader_stage stage)
 {
    static const size_t stage_sizes[] = {
@@ -381,17 +357,17 @@ brw_prog_key_size(mesa_shader_stage stage)
 void
 brw_write_shader_relocs(const struct brw_isa_info *isa,
                         void *program,
-                        const struct brw_stage_prog_data *prog_data,
+                        const intel_shader_bin *bin,
                         struct intel_shader_reloc_value *values,
                         unsigned num_values)
 {
-   for (unsigned i = 0; i < prog_data->num_relocs; i++) {
-      assert(prog_data->relocs[i].offset % 8 == 0);
-      void *dst = program + prog_data->relocs[i].offset;
+   for (unsigned i = 0; i < bin->num_relocs; i++) {
+      assert(bin->relocs[i].offset % 8 == 0);
+      void *dst = program + bin->relocs[i].offset;
       for (unsigned j = 0; j < num_values; j++) {
-         if (prog_data->relocs[i].id == values[j].id) {
-            uint32_t value = values[j].value + prog_data->relocs[i].delta;
-            switch (prog_data->relocs[i].type) {
+         if (bin->relocs[i].id == values[j].id) {
+            uint32_t value = values[j].value + bin->relocs[i].delta;
+            switch (bin->relocs[i].type) {
             case INTEL_SHADER_RELOC_TYPE_U32:
                *(uint32_t *)dst = value;
                break;

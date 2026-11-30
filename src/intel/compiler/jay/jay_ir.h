@@ -866,12 +866,12 @@ jay_lookup_block(const struct jay_partition *p,
  */
 typedef struct jay_shader {
    mesa_shader_stage stage;
+   struct intel_shader_info info;
    struct list_head functions;
    const struct intel_device_info *devinfo;
-   union brw_any_prog_data *prog_data;
+   const struct jay_compile_params *params;
    debug_archiver *archiver;
    unsigned spills, fills;
-   unsigned scratch_size;
    unsigned payload_gprs, payload_ugprs, push_grfs;
 
    /**
@@ -950,6 +950,21 @@ jay_ugpr_per_gpr(jay_shader *s)
    return jay_ugpr_per_grf(s) * jay_grf_per_gpr(s);
 }
 
+/*
+ * Byte offset of a GPR/UGPR def from the start of the register file, as
+ * used for indirect addressing. Registers are in 16-bit units.
+ */
+static inline unsigned
+jay_reg_offset_B(const jay_shader *s, jay_def x)
+{
+   struct jay_register_block block =
+      jay_lookup_block(&s->partition, x.reg, x.file);
+   unsigned reg_width = 2 * (x.file == UGPR ? 1 : s->dispatch_width);
+
+   return block.start_grf * s->devinfo->grf_size +
+          (x.reg - block.start_gpr) * reg_width;
+}
+
 static inline unsigned
 jay_phys_flag_per_virt(jay_shader *s)
 {
@@ -989,7 +1004,8 @@ jay_is_shuffle_like(const jay_inst *I)
    return I->op == JAY_OPCODE_SHUFFLE ||
           I->op == JAY_OPCODE_QUAD_SWIZZLE ||
           I->op == JAY_OPCODE_BROADCAST_IMM ||
-          I->op == JAY_OPCODE_MOV_INDIRECT;
+          I->op == JAY_OPCODE_MOV_INDIRECT ||
+          I->op == JAY_OPCODE_MOVI;
 }
 
 static inline bool

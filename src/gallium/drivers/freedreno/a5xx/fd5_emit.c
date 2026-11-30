@@ -177,6 +177,8 @@ setup_border_colors(struct fd_texture_stateobj *tex,
       struct pipe_sampler_state *sampler = tex->samplers[i];
       union pipe_color_union *bc;
 
+      memset(e, 0, sizeof(*e));
+
       if (!sampler)
          continue;
 
@@ -185,12 +187,6 @@ setup_border_colors(struct fd_texture_stateobj *tex,
       enum pipe_format format = sampler->border_color_format;
       const struct util_format_description *desc =
          util_format_description(format);
-
-      e->rgb565 = 0;
-      e->rgb5a1 = 0;
-      e->rgba4 = 0;
-      e->rgb10a2 = 0;
-      e->z24 = 0;
 
       for (j = 0; j < 4; j++) {
          int c = desc->swizzle[j];
@@ -276,11 +272,6 @@ setup_border_colors(struct fd_texture_stateobj *tex,
                e->z24 = f_u * 0xffffff;
          }
       }
-
-#if MESA_DEBUG
-      memset(&e->__pad0, 0, sizeof(e->__pad0));
-      memset(&e->__pad1, 0, sizeof(e->__pad1));
-#endif
    }
 }
 
@@ -807,8 +798,9 @@ fd5_emit_state(struct fd_context *ctx, struct fd_ringbuffer *ring,
 
    if (dirty & (FD_DIRTY_ZSA | FD_DIRTY_RASTERIZER | FD_DIRTY_PROG)) {
       struct fd5_zsa_stateobj *zsa = fd5_zsa_stateobj(ctx->zsa);
-      bool fragz = fp->no_earlyz || fp->has_kill || zsa->base.alpha_enabled ||
-                   fp->writes_pos;
+      bool fragz = !fp->fs.early_fragment_tests &&
+                   (fp->no_earlyz || fp->has_kill ||
+                    zsa->base.alpha_enabled || fp->writes_pos);
 
       OUT_PKT4(ring, REG_A5XX_RB_DEPTH_CNTL, 1);
       OUT_RING(ring, zsa->rb_depth_cntl |

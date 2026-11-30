@@ -1169,6 +1169,31 @@ static const struct {
    { "dpas.8x8 (16) r0:f r1:f r2:hf r3:hf {Atomic}", SAME_ERROR, { .ge = 200 } },
 
 
+   { "dpas.8x8 (8) r0:f r1:f r2:hf r3:hf {F@1,$10}", VALID, { .ge = 125, .lt = 200 } },
+   { "dpas.8x8 (8) r0:f r1:f r2:hf r3:hf {@1,$10}",  VALID, { .ge = 125, .lt = 200 } },
+   { "dpas.8x8 (8) r0:f r1:f r2:hf r3:hf {I@1,$10}",
+     "DPAS RegDist with SBID must use an unspecified or inferred synchronization pipeline.", { .ge = 125, .lt = 200 }
+   },
+   { "dpas.8x8 (8) r0:f r1:f r2:hf r3:hf {A@1,$10}", SAME_ERROR, { .ge = 125, .lt = 200 } },
+   { "dpas.8x8 (16) r0:f r1:f r2:hf r3:hf {F@1,$10}", VALID, { .ge = 200 } },
+   { "dpas.8x8 (16) r0:f r1:f r2:hf r3:hf {@1,$10}",  VALID, { .ge = 200 } },
+   { "dpas.8x8 (16) r0:f r1:f r2:hf r3:hf {I@1,$10}",
+     "DPAS RegDist with SBID must use an unspecified or inferred synchronization pipeline.", { .ge = 200 }
+   },
+   { "dpas.8x8 (16) r0:f r1:f r2:hf r3:hf {A@1,$10}", SAME_ERROR, { .ge = 200 } },
+
+   { "dpas.8x8 (8) r0:d r1:d r2:b r3:b {I@1,$10}", VALID, { .ge = 125, .lt = 200 } },
+   { "dpas.8x8 (8) r0:d r1:d r2:b r3:b {@1,$10}",  VALID, { .ge = 125, .lt = 200 } },
+   { "dpas.8x8 (8) r0:d r1:d r2:b r3:b {F@1,$10}",
+     "DPAS RegDist with SBID must use an unspecified or inferred synchronization pipeline.", { .ge = 125, .lt = 200 }
+   },
+   { "dpas.8x8 (16) r0:d r1:d r2:b r3:b {I@1,$10}", VALID, { .ge = 200 } },
+   { "dpas.8x8 (16) r0:d r1:d r2:b r3:b {@1,$10}",  VALID, { .ge = 200 } },
+   { "dpas.8x8 (16) r0:d r1:d r2:b r3:b {F@1,$10}",
+     "DPAS RegDist with SBID must use an unspecified or inferred synchronization pipeline.", { .ge = 200 }
+   },
+
+
    { "dpas.8x8 (8) r0:hf r1:hf r2:hf r3:hf",
      "DPAS destination type must be F before Gfx20 in floating-point mode.", { .ge = 125, .lt = 200 }
    },
@@ -1881,15 +1906,15 @@ static const struct {
      "send with EOT must use g112-g127", { .lt = 120 }
    },
    { "send.null (16) null r112 0x0 0x0 {EOT}", VALID, { .lt = 120 } },
-   { "send.null (16) null r111 r112:0 0x0 0x0 {EOT}",
+   { "send.null (16) null r111 r112:1 0x40 0x02000000 {EOT}",
      "send with EOT must use g112-g127", { .ge = 120, .lt = 200 }
    },
-   { "send.null (16) null r111 r112:0 0x0 0x0 {EOT}", VALID, { .ge = 200 } },
-   { "send.null (16) null r112 r111:0 0x0 0x0 {EOT}",
+   { "send.null (16) null r111 r112:1 0x40 0x02000000 {EOT}", VALID, { .ge = 200 } },
+   { "send.null (16) null r112 r111:1 0x40 0x02000000 {EOT}",
      "send with EOT must use g112-g127", { .ge = 120, .lt = 200 }
    },
-   { "send.null (16) null r112 r111:0 0x0 0x0 {EOT}", VALID, { .ge = 200 } },
-   { "send.null (16) null r112 r112:0 0x0 0x0 {EOT}", VALID, { .ge = 120 } },
+   { "send.null (16) null r112 r111:1 0x40 0x02000000 {EOT}", VALID, { .ge = 200 } },
+   { "send.null (16) null r112 r113:1 0x40 0x02000000 {EOT}", VALID, { .ge = 120 } },
 
 
    { "sends.null (16) null r[a0.0 + 1] null 0x0 0x0",
@@ -1909,8 +1934,8 @@ static const struct {
    { "send.null (16) null r126 0x0 0x04100000", VALID, { .eq = 90 } },
 
 
-   { "sends.null (16) null r4 r6 0x0 0x04100000", VALID, { .lt = 120 } },
-   { "sends.null (16) null r4 r5 0x0 0x04100000",
+   { "sends.null (16) null r4 r6 0x40 0x04100000", VALID, { .lt = 120 } },
+   { "sends.null (16) null r4 r5 0x40 0x04100000",
      "Split-send payloads must not overlap.", { .lt = 120 }
    },
    { "sends.null (16) null r4 r4 a0.0 a0.0", SAME_ERROR, { .lt = 120 } },
@@ -2122,6 +2147,16 @@ static const struct {
    { "add (8) r0.4<2>:b r2.2<2>:w r4:w",      SAME_ERROR, { .ge = 200 } },
    { "add (8) r0.4<2>:b r2<16;2,4>:w r4:w",   SAME_ERROR, { .ge = 200 } },
    { "add (8) r0.4<2>:b r2.2<16;2,4>:w r4:w", SAME_ERROR, { .ge = 200 } },
+
+   /* Source 0. Uniform stride B->W cases. */
+   { "mov (8) r0.8:uw r1.32<4>:ub", VALID, { .ge = 200 } },
+   { "mov (8) r0.8:uw r1<4>:ub",
+     "Invalid register region for source 0. See special restrictions section.", { .ge = 200 }
+   },
+   { "mov (4) r0.4:uw r1.32<8>:ub", VALID, { .ge = 200 } },
+   { "mov (4) r0.4:uw r1<8>:ub",
+     "Invalid register region for source 0. See special restrictions section.", { .ge = 200 }
+   },
 
    /* Source 0. Packed B->B cases. */
    { "mov (16) r40.0<1>:ub r20.0<8;2,4>:ub",  VALID, { .ge = 200 } },

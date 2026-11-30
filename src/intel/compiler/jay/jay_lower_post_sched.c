@@ -66,7 +66,8 @@ insert_dummy_mov(jay_builder *b, jay_inst *u, jay_inst *v)
                   (u->src[1].reg >> 1) == (v->src[1].reg >> 1);
 
    /* Swapping sources can avoid a move from issue 2, try that */
-   if (macl_issue_2(u, v) && !jay_is_imm(u->src[1])) {
+   if (macl_issue_2(u, v) &&
+       !jay_is_imm(u->src[jay_num_isa_srcs(u) == 2 ? 1 : 0])) {
       jay_try_swap_src01(u);
    }
 
@@ -141,6 +142,17 @@ jay_lower_post_sched(jay_shader *shader, uint32_t api, uint32_t float_sizes)
 
             if (intel_needs_workaround(shader->devinfo, 18035690555) && last) {
                insert_dummy_mov(&b, last, I);
+            }
+
+            /* Commute operands to promote instruction compaction */
+            if ((I->op == JAY_OPCODE_MAD && jay_type_is_any_float(I->type)) &&
+                (I->src[1].file == UGPR &&
+                 (I->src[2].file == GPR || I->src[2].file == ACCUM))) {
+               SWAP(I->src[1], I->src[2]);
+            } else if (I->op == JAY_OPCODE_MAC &&
+                       (I->src[0].file == UGPR &&
+                        (I->src[1].file == GPR || I->src[1].file == ACCUM))) {
+               SWAP(I->src[0], I->src[1]);
             }
 
             last = I;
