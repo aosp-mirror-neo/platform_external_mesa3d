@@ -50,6 +50,7 @@ cc_library_shared {
         "gfxstream_guest_args",
         "ld_args_bsymbolic",
         "ld_args_gc_sections",
+        "ld_args_nodelete",
         "vulkan_wsi_list",
         "aosp_mesa3d_c_link_args",
         "aosp_mesa3d_c_project_args",

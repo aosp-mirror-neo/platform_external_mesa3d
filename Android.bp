@@ -562,6 +562,15 @@ cc_defaults {
 }
 
 cc_defaults {
+    name: "ld_args_nodelete",
+    vendor: true,
+    host_supported: true,
+    ldflags: [
+        "-Wl,-z,nodelete",
+    ],
+}
+
+cc_defaults {
     name: "no_override_init_args",
     vendor: true,
     host_supported: true,
