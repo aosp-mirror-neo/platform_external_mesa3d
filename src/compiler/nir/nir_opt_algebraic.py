@@ -661,9 +661,14 @@ def ubfe_ubfe(a, b, c, d, e):
 
 optimizations.extend([
     # Create bitfield extract from right-shift + and pattern.
-    (('iand@32', ('ushr@32(is_used_once)', a, b), '#c(is_const_bitmask)'),
+    (('iand@32', ('ushr(is_used_once)', a, b), '#c(is_const_bitmask)'),
      ('ubfe', a, b, ('bit_count', c)),
      'options->has_bfe && !options->avoid_ternary_with_two_constants'),
+
+    (('iand@32', ('ishr(is_used_once)', a, '#b(uint)'), '#c(uint,is_const_bitmask)'),
+     ('ubfe', a, b, ('bit_count', c)),
+     'options->has_bfe && !options->avoid_ternary_with_two_constants',
+     when('32 - (b & 0x1f) >= util_bitcount64(c)')),
 
     (('iand@32', ('ushr@32', a, b), ('bfm', c, 0)),
      ('ubfe', a, b, c), 'options->has_bfe'),
@@ -677,6 +682,16 @@ optimizations.extend([
       ('ishl', ('ubfe', a, ('find_lsb', b), ('bit_count', b)), ('isub', ('find_lsb', b), c))),
      'options->has_bfe && !options->avoid_ternary_with_two_constants'),
 
+    (('ishr@32', ('ishl', a, '#b(uint)'), '#c(uint)'),
+     ('ibfe', a, ('isub', ('iand', c, 0x1f), ('iand', b, 0x1f)), ('isub', 32, ('iand', c, 0x1f))),
+     'options->has_bfe && !options->avoid_ternary_with_two_constants',
+     when('(b & 0x1f) <= (c & 0x1f) && (c & 0x1f) != 0')),
+
+    (('ushr@32', ('ishl', a, '#b(uint)'), '#c(uint)'),
+     ('ubfe', a, ('isub', ('iand', c, 0x1f), ('iand', b, 0x1f)), ('isub', 32, ('iand', c, 0x1f))),
+     'options->has_bfe && !options->avoid_ternary_with_two_constants',
+     when('(b & 0x1f) <= (c & 0x1f) && (c & 0x1f) != 0')),
+
     # Collapse two bitfield extracts with constant operands into a single one.
     (('ubfe', ('ubfe', a, '#b', '#c'), '#d', '#e'),
      ubfe_ubfe(a, b, c, d, e)),
@@ -684,6 +699,33 @@ optimizations.extend([
     # Collapse non-zero right-shift into bitfield extract.
     (('ushr@32', ('ubfe', a, '#b', '#c'), '#d(is_5lsb_not_zero)'),
      ubfe_ubfe(a, b, c, d, 31)),
+    (('ishr@32', ('ubfe', a, '#b', '#c'), '#d(is_5lsb_not_zero)'),
+     ubfe_ubfe(a, b, c, d, 31)),
+    (('ubfe', ('ushr', a, '#b(is_5lsb_not_zero)'), '#c', '#d'),
+     ubfe_ubfe(a, b, 31, c, d)),
+
+    (('ibfe', ('ushr', a, '#b(uint)'), '#c(uint)', '#d(uint)'),
+     ('ibfe', a, ('iadd', b, c), d),
+     when('((b & 0x1f) + (c & 0x1f) + (d & 0x1f) <= 32)')),
+
+    (('ibfe', ('ishr', a, '#b(uint)'), '#c(uint)', '#d(uint)'),
+     ('ibfe', a, ('iadd', b, c), d),
+     when('((b & 0x1f) + (c & 0x1f) < 32)')),
+
+    (('ubfe', ('ishr', a, '#b(uint)'), '#c(uint)', '#d(uint)'),
+     ('ubfe', a, ('iadd', b, c), d),
+     when('((b & 0x1f) + (c & 0x1f) + (d & 0x1f) <= 32)')),
+
+    # The matching sign extension and 0 offset bfe case is
+    # trivial.
+    (('ubfe', ('ushr', a, b), 0, c), ('ubfe', a, b, c)),
+    (('ibfe', ('ishr', a, b), 0, c), ('ibfe', a, b, c)),
+
+    # Convert bfe to single shift if possible
+    (('ubfe', a, '#b(uint)', '#c(uint)'), ('ushr', a, b),
+     when('(c & 0x1f) >= (32 - (b & 0x1f))')),
+    (('ibfe', a, '#b(uint)', '#c(uint)'), ('ishr', a, b),
+     when('(c & 0x1f) >= (32 - (b & 0x1f))')),
 ])
 
 optimizations.extend([
@@ -2680,20 +2722,17 @@ optimizations.extend([
    # Section 8.8 (Integer Functions) of the GLSL 4.60 spec says:
    #
    #    If bits is zero, the result will be zero.
-   #
-   # These patterns prevent other patterns from generating invalid results
-   # when count is zero.
    (('ubfe', a, b, 0), 0),
    (('ibfe', a, b, 0), 0),
 
-   (('ubfe', a, 0, '#b'), ('iand', a, ('ushr', 0xffffffff, ('ineg', b))), 'true', TestStatus.XFAIL),
+   (('ubfe', a, 0, '#b'), ('iand', a, ('bfm', b, 0))),
 
    (('b2i32', ('ine', ('ubfe', a, b, 1), 0)), ('ubfe', a, b, 1)),
    (('b2i32', ('ine', ('ibfe', a, b, 1), 0)), ('ubfe', a, b, 1)), # ubfe in the replacement is correct
-   (('ine', ('ibfe(is_used_once)', a, '#b', '#c'), 0), ('ine', ('iand', a, ('ishl', ('ushr', 0xffffffff, ('ineg', c)), b)), 0), 'true', TestStatus.XFAIL),
-   (('ieq', ('ibfe(is_used_once)', a, '#b', '#c'), 0), ('ieq', ('iand', a, ('ishl', ('ushr', 0xffffffff, ('ineg', c)), b)), 0), 'true', TestStatus.XFAIL),
-   (('ine', ('ubfe(is_used_once)', a, '#b', '#c'), 0), ('ine', ('iand', a, ('ishl', ('ushr', 0xffffffff, ('ineg', c)), b)), 0), 'true', TestStatus.XFAIL),
-   (('ieq', ('ubfe(is_used_once)', a, '#b', '#c'), 0), ('ieq', ('iand', a, ('ishl', ('ushr', 0xffffffff, ('ineg', c)), b)), 0), 'true', TestStatus.XFAIL),
+   (('ine', ('ibfe(is_used_once)', a, '#b', '#c'), 0), ('ine', ('iand', a, ('ishl', ('bfm', c, 0), b)), 0)),
+   (('ieq', ('ibfe(is_used_once)', a, '#b', '#c'), 0), ('ieq', ('iand', a, ('ishl', ('bfm', c, 0), b)), 0)),
+   (('ine', ('ubfe(is_used_once)', a, '#b', '#c'), 0), ('ine', ('iand', a, ('ishl', ('bfm', c, 0), b)), 0)),
+   (('ieq', ('ubfe(is_used_once)', a, '#b', '#c'), 0), ('ieq', ('iand', a, ('ishl', ('bfm', c, 0), b)), 0)),
 
    (('ine', ('iand(is_used_once)', ('ushr', a, '#b'), '#c'), 0), ('ine', ('iand', a, ('ishl', c, b)), 0)),
    (('ine', ('iand(is_used_once)', ('ishl', a, '#b'), '#c'), 0), ('ine', ('iand', a, ('ushr', c, b)), 0)),

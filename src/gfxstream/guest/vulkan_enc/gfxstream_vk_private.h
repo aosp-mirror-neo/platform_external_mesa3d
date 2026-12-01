@@ -280,7 +280,6 @@ struct gfxstream_vk_instance {
     uint32_t highest_api_version;
     bool init_failed;
     bool runtime_initialized;
-    std::vector<VkPhysicalDevice> physical_devices_vec;
 };
 VK_DEFINE_HANDLE_CASTS(gfxstream_vk_instance, base.base, VkInstance, VK_OBJECT_TYPE_INSTANCE)
 GFXSTREAM_DECLARE_VK_OBJECT_INSTANCE_ROOT(gfxstream_vk_instance, VkInstance)
@@ -295,6 +294,7 @@ struct gfxstream_vk_physical_device {
     struct wsi_device wsi_device;
     const struct vk_sync_type* sync_types[2];
     bool doImageDrmFormatModifierEmulation;
+    std::vector<std::pair<VkFormat, VkFormatProperties>> yuv_format_properties;
 };
 VK_DEFINE_HANDLE_CASTS(gfxstream_vk_physical_device, base.base, VkPhysicalDevice,
                        VK_OBJECT_TYPE_PHYSICAL_DEVICE)

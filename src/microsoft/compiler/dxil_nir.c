@@ -2726,10 +2726,6 @@ struct undefined_varying_masks {
    uint32_t patch_io_mask;
    const BITSET_WORD *frac_io_mask;
 
-   /* Stage of the shader being processed; used to scope cross-stage
-    * preservation heuristics to TCS<->TES linkage where they apply. */
-   mesa_shader_stage stage;
-
    /* For kill_unused_outputs: locations of shader_out variables that have at
     * least one load_deref use in the same shader (e.g. TCS patch-constant
     * function reading back per-vertex outputs). These must be kept alive even
@@ -2738,25 +2734,29 @@ struct undefined_varying_masks {
    uint32_t intra_shader_patch_load_mask;
 };
 
+static const struct glsl_type *
+unwrap_io_type(const nir_variable *var, mesa_shader_stage stage)
+{
+   if (nir_is_arrayed_io(var, stage))
+      return glsl_get_array_element(var->type);
+   return var->type;
+}
+
+static uint64_t
+dxil_var_slot_mask(const nir_variable *var, mesa_shader_stage stage, bool *is_patch)
+{
+   unsigned slots = nir_variable_count_slots(var, unwrap_io_type(var, stage));
+   *is_patch = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0;
+   unsigned loc = *is_patch ? var->data.location - VARYING_SLOT_PATCH0 : var->data.location;
+   unsigned max_bits = *is_patch ? 32 : 64;
+   if (loc >= max_bits || !slots)
+      return 0;
+   return BITFIELD64_RANGE(loc, MIN2(slots, max_bits - loc));
+}
+
 static bool
 is_dead_in_variable(nir_variable *var, void *data)
 {
-   const struct undefined_varying_masks *masks = data;
-
-   /* Only TES needs this: placeholder tess-level inputs (synthesized by
-    * spirv_to_dxil for signature matching with HS) have no local uses but
-    * must be preserved. Other stages don't synthesize such placeholders,
-    * and it's perfectly valid for a prev stage to write outputs the next
-    * stage doesn't read. */
-   if (masks && masks->stage == MESA_SHADER_TESS_EVAL) {
-      unsigned loc = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
-         var->data.location - VARYING_SLOT_PATCH0 : var->data.location;
-      uint64_t written = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
-         masks->patch_io_mask : masks->io_mask;
-      if (BITFIELD64_RANGE(loc, glsl_varying_count(var->type)) & written)
-         return false;
-   }
-
    switch (var->data.location) {
    /* Only these values can be system generated values in addition to varyings */
    case VARYING_SLOT_PRIMITIVE_ID:
@@ -2794,12 +2794,10 @@ kill_undefined_varyings(struct nir_builder *b,
    if (!is_dead_in_variable(var, NULL))
       return false;
 
-   uint32_t loc = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
-      var->data.location - VARYING_SLOT_PATCH0 :
-      var->data.location;
-   uint64_t written = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
-      masks->patch_io_mask : masks->io_mask;
-   if (BITFIELD64_RANGE(loc, glsl_varying_count(var->type)) & written) {
+   bool is_patch;
+   uint64_t slot_mask = dxil_var_slot_mask(var, b->shader->info.stage, &is_patch);
+   uint64_t written = is_patch ? masks->patch_io_mask : masks->io_mask;
+   if (slot_mask & written) {
       if (!masks->frac_io_mask || !var->data.location_frac ||
           var->data.location < VARYING_SLOT_VAR0 ||
           BITSET_TEST(masks->frac_io_mask, (var->data.location - VARYING_SLOT_VAR0) * DXIL_IO_ROW_COMPONENTS + var->data.location_frac))
@@ -2828,7 +2826,6 @@ dxil_nir_kill_undefined_varyings(nir_shader *shader, uint64_t prev_stage_written
       .io_mask = prev_stage_written_mask,
       .patch_io_mask = prev_stage_patch_written_mask,
       .frac_io_mask = prev_stage_frac_output_mask,
-      .stage = shader->info.stage,
    };
    bool progress = nir_shader_instructions_pass(shader,
                                                 kill_undefined_varyings,
@@ -2882,21 +2879,19 @@ kill_unused_outputs(struct nir_builder *b,
    if (!is_dead_out_variable(var, NULL))
       return false;
 
-   unsigned loc = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
-      var->data.location - VARYING_SLOT_PATCH0 :
-      var->data.location;
+   bool is_patch;
+   uint64_t slot_mask = dxil_var_slot_mask(var, b->shader->info.stage, &is_patch);
 
    /* Outputs read back by load_deref in the same shader (e.g. TCS patch-
     * constant function reading per-vertex outputs after a barrier) must
     * stay alive even if the next stage doesn't consume them. */
-   uint64_t intra = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
+   uint64_t intra = is_patch ?
       masks->intra_shader_patch_load_mask : masks->intra_shader_load_mask;
-   if (BITFIELD64_RANGE(loc, glsl_varying_count(var->type)) & intra)
+   if (slot_mask & intra)
       return false;
 
-   uint64_t read = var->data.patch && var->data.location >= VARYING_SLOT_PATCH0 ?
-      masks->patch_io_mask : masks->io_mask;
-   if (BITFIELD64_RANGE(loc, glsl_varying_count(var->type)) & read) {
+   uint64_t read = is_patch ? masks->patch_io_mask : masks->io_mask;
+   if (slot_mask & read) {
       if (!masks->frac_io_mask || !var->data.location_frac ||
           var->data.location < VARYING_SLOT_VAR0 ||
           BITSET_TEST(masks->frac_io_mask, (var->data.location - VARYING_SLOT_VAR0) * DXIL_IO_ROW_COMPONENTS + var->data.location_frac))
@@ -2920,7 +2915,6 @@ dxil_nir_kill_unused_outputs(nir_shader *shader, uint64_t next_stage_read_mask, 
       .io_mask = next_stage_read_mask,
       .patch_io_mask = next_stage_patch_read_mask,
       .frac_io_mask = next_stage_frac_input_mask,
-      .stage = shader->info.stage,
    };
 
    /* In TCS, the patch-constant function reads per-vertex outputs via
@@ -2939,12 +2933,12 @@ dxil_nir_kill_unused_outputs(nir_shader *shader, uint64_t next_stage_read_mask, 
             nir_variable *var = nir_intrinsic_get_var(intr, 0);
             if (!var || var->data.mode != nir_var_shader_out)
                continue;
-            if (var->data.patch && var->data.location >= VARYING_SLOT_PATCH0) {
-               unsigned loc = var->data.location - VARYING_SLOT_PATCH0;
-               masks.intra_shader_patch_load_mask |= BITFIELD_RANGE(loc, glsl_varying_count(var->type));
-            } else {
-               masks.intra_shader_load_mask |= BITFIELD64_RANGE(var->data.location, glsl_varying_count(var->type));
-            }
+            bool is_patch;
+            uint64_t slot_mask = dxil_var_slot_mask(var, shader->info.stage, &is_patch);
+            if (is_patch)
+               masks.intra_shader_patch_load_mask |= (uint32_t)slot_mask;
+            else
+               masks.intra_shader_load_mask |= slot_mask;
          }
       }
    }
@@ -2997,9 +2991,86 @@ dxil_nir_propagate_interp_to_outputs(nir_shader *prev_stage_nir,
    }
 }
 
+struct widen_input_state {
+   nir_variable *var;
+   unsigned out_comps;
+   unsigned shift;
+};
+
+static bool
+widen_input_load(nir_builder *b, nir_intrinsic_instr *intr, void *data)
+{
+   const struct widen_input_state *s = data;
+   if (intr->intrinsic != nir_intrinsic_load_deref ||
+       nir_intrinsic_get_var(intr, 0) != s->var)
+      return false;
+
+   unsigned old_comps = intr->def.num_components;
+   intr->num_components = s->out_comps;
+   intr->def.num_components = s->out_comps;
+   b->cursor = nir_after_instr(&intr->instr);
+   nir_def *trimmed = nir_channels(b, &intr->def, BITFIELD_RANGE(s->shift, old_comps));
+   nir_def_rewrite_uses_after(&intr->def, trimmed);
+   return true;
+}
+
+static unsigned
+io_var_comp_mask(const nir_variable *var, mesa_shader_stage stage)
+{
+   const struct glsl_type *leaf = glsl_without_array(unwrap_io_type(var, stage));
+   if (!glsl_type_is_vector_or_scalar(leaf) || var->data.compact)
+      return 0xf;
+   unsigned slots = glsl_get_component_slots(leaf);
+   if (var->data.location_frac + slots > DXIL_IO_ROW_COMPONENTS)
+      return 0xf;
+   return BITFIELD_RANGE(var->data.location_frac, slots);
+}
+
+static bool
+try_widen_tes_input(nir_shader *tes, nir_variable *in_var,
+                    const nir_variable *out_var, unsigned out_mask)
+{
+   if (in_var->data.location != out_var->data.location || out_var->data.compact)
+      return false;
+
+   unsigned in_mask = io_var_comp_mask(in_var, MESA_SHADER_TESS_EVAL);
+   if ((in_mask & ~out_mask) || in_mask == out_mask)
+      return false;
+
+   const struct glsl_type *out_elem = unwrap_io_type(out_var, MESA_SHADER_TESS_CTRL);
+   const struct glsl_type *out_leaf = glsl_without_array(out_elem);
+   const struct glsl_type *in_elem = unwrap_io_type(in_var, MESA_SHADER_TESS_EVAL);
+   const struct glsl_type *in_leaf = glsl_without_array(in_elem);
+   unsigned out_frac = out_var->data.location_frac;
+   unsigned in_frac = in_var->data.location_frac;
+
+   if (!glsl_type_is_vector_or_scalar(out_leaf) ||
+       out_frac + glsl_get_component_slots(out_leaf) > DXIL_IO_ROW_COMPONENTS ||
+       glsl_get_bit_size(in_leaf) != glsl_get_bit_size(out_leaf) ||
+       glsl_type_is_array(in_elem) != glsl_type_is_array(out_elem) ||
+       glsl_get_aoa_size(in_elem) != glsl_get_aoa_size(out_elem))
+      return false;
+
+   unsigned comp_slots = glsl_get_bit_size(out_leaf) == 64 ? 2 : 1;
+   if ((in_frac - out_frac) % comp_slots != 0)
+      return false;
+
+   assert(tes->info.var_copies_lowered);
+   in_var->type = glsl_type_wrap_in_arrays(out_leaf, in_var->type);
+   in_var->data.location_frac = out_frac;
+   struct widen_input_state s = {
+      .var = in_var,
+      .out_comps = glsl_get_vector_elements(out_leaf),
+      .shift = (in_frac - out_frac) / comp_slots,
+   };
+   nir_shader_intrinsics_pass(tes, widen_input_load, nir_metadata_control_flow, &s);
+   return true;
+}
+
 /* Without this, an HS output that survives the kill pass (e.g. via the
- * intra-shader scratchpad pattern) but has no matching DS input makes
- * D3D12 CreatePipelineState fail with E_INVALIDARG. */
+ * intra-shader scratchpad pattern) but has no matching DS input -- or a
+ * narrower DS input at the same slot -- makes D3D12 CreatePipelineState
+ * fail with E_INVALIDARG. */
 bool
 dxil_nir_pad_tes_input_signature(nir_shader *tes, const nir_shader *tcs)
 {
@@ -3008,7 +3079,7 @@ dxil_nir_pad_tes_input_signature(nir_shader *tes, const nir_shader *tcs)
        tcs->info.stage != MESA_SHADER_TESS_CTRL)
       return false;
 
-   bool added = false;
+   bool added = false, widened = false;
 
    /* Pad only for outputs that TCS reads back itself -- the ones
     * kill_unused_outputs keeps alive when TES doesn't read them. Padding
@@ -3017,25 +3088,42 @@ dxil_nir_pad_tes_input_signature(nir_shader *tes, const nir_shader *tcs)
    const uint32_t tcs_intra_patch_read = tcs->info.patch_outputs_read;
 
    nir_foreach_variable_with_modes(out_var, tcs, nir_var_shader_out) {
-      unsigned loc = out_var->data.location;
-      switch (loc) {
+      switch (out_var->data.location) {
       case VARYING_SLOT_POS:
       case VARYING_SLOT_PSIZ:
       case VARYING_SLOT_PRIMITIVE_ID:
       case VARYING_SLOT_LAYER:
       case VARYING_SLOT_VIEWPORT:
+      case VARYING_SLOT_TESS_LEVEL_OUTER:
+      case VARYING_SLOT_TESS_LEVEL_INNER:
          continue;
       }
 
-      bool intra_accessed;
-      if (out_var->data.patch && loc >= VARYING_SLOT_PATCH0)
-         intra_accessed = tcs_intra_patch_read & BITFIELD_BIT(loc - VARYING_SLOT_PATCH0);
-      else
-         intra_accessed = tcs_intra_read & BITFIELD64_BIT(loc);
-      if (!intra_accessed)
-         continue;
+      bool out_is_patch;
+      uint64_t out_slot_mask = dxil_var_slot_mask(out_var, MESA_SHADER_TESS_CTRL, &out_is_patch);
+      unsigned out_mask = io_var_comp_mask(out_var, MESA_SHADER_TESS_CTRL);
+      nir_variable *in_var = NULL;
+      unsigned overlaps = 0;
+      nir_foreach_variable_with_modes(v, tes, nir_var_shader_in) {
+         bool v_is_patch;
+         uint64_t v_slot_mask = dxil_var_slot_mask(v, MESA_SHADER_TESS_EVAL, &v_is_patch);
+         if (v->data.patch == out_var->data.patch &&
+             v_is_patch == out_is_patch &&
+             (v_slot_mask & out_slot_mask) &&
+             (io_var_comp_mask(v, MESA_SHADER_TESS_EVAL) & out_mask)) {
+            in_var = v;
+            overlaps++;
+         }
+      }
 
-      if (nir_find_variable_with_location(tes, nir_var_shader_in, loc))
+      if (overlaps > 0) {
+         if (overlaps == 1 && try_widen_tes_input(tes, in_var, out_var, out_mask))
+            added = widened = true;
+         continue;
+      }
+
+      uint64_t intra = out_is_patch ? tcs_intra_patch_read : tcs_intra_read;
+      if (!(out_slot_mask & intra))
          continue;
 
       nir_variable *v = nir_variable_create(tes, nir_var_shader_in, out_var->type,
@@ -3066,6 +3154,11 @@ dxil_nir_pad_tes_input_signature(nir_shader *tes, const nir_shader *tcs)
       v->data.always_active_io = 1;
       added = true;
    }
+
+   if (widened)
+      nir_fixup_deref_types(tes);
+   if (added)
+      nir_shader_preserve_all_metadata(tes);
 
    return added;
 }

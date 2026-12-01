@@ -1852,6 +1852,9 @@ VkResult ResourceTracker::on_vkEnumerateDeviceExtensionProperties(
         // Compute / ML
         "VK_KHR_cooperative_matrix",
         "VK_KHR_shader_bfloat16",
+
+        // OpenGL-on-Vulkan (Zink)
+        "VK_EXT_non_seamless_cube_map",
     };
 
     if (supportsGuestCapabilities()) {
@@ -2030,77 +2033,6 @@ VkResult ResourceTracker::on_vkEnumerateDeviceExtensionProperties(
         }
 
         if (actualExtensionCount > *pPropertyCount) {
-            return VK_INCOMPLETE;
-        }
-
-        return VK_SUCCESS;
-    }
-}
-
-VkResult ResourceTracker::on_vkEnumeratePhysicalDevices(void* context, VkResult,
-                                                        VkInstance instance,
-                                                        uint32_t* pPhysicalDeviceCount,
-                                                        VkPhysicalDevice* pPhysicalDevices) {
-    VkEncoder* enc = (VkEncoder*)context;
-
-    if (!instance) return VK_ERROR_INITIALIZATION_FAILED;
-
-    if (!pPhysicalDeviceCount) return VK_ERROR_INITIALIZATION_FAILED;
-
-    VK_FROM_HANDLE(gfxstream_vk_instance, inst, instance);
-    if (!inst) return VK_ERROR_INITIALIZATION_FAILED;
-
-    std::unique_lock<std::recursive_mutex> lock(mLock);
-
-    if (inst->physical_devices_vec.empty()) {
-        uint32_t hostPhysicalDeviceCount = 0;
-
-        lock.unlock();
-        VkResult countRes = enc->vkEnumeratePhysicalDevices(instance, &hostPhysicalDeviceCount,
-                                                            nullptr, false /* no lock */);
-        lock.lock();
-
-        if (countRes != VK_SUCCESS) {
-            mesa_loge(
-                "%s: failed: could not count host physical devices. "
-                "Error %d\n",
-                __func__, countRes);
-            return countRes;
-        }
-
-        inst->physical_devices_vec.resize(hostPhysicalDeviceCount);
-
-        lock.unlock();
-        VkResult enumRes = enc->vkEnumeratePhysicalDevices(
-            instance, &hostPhysicalDeviceCount, inst->physical_devices_vec.data(),
-            false /* no lock */);
-        lock.lock();
-
-        if (enumRes != VK_SUCCESS) {
-            inst->physical_devices_vec.clear();
-            mesa_loge(
-                "%s: failed: could not retrieve host physical devices. "
-                "Error %d\n",
-                __func__, enumRes);
-            return enumRes;
-        }
-    }
-
-    if (!pPhysicalDevices) {
-        *pPhysicalDeviceCount = (uint32_t)inst->physical_devices_vec.size();
-        return VK_SUCCESS;
-    } else {
-        uint32_t actualDeviceCount = (uint32_t)inst->physical_devices_vec.size();
-        uint32_t toWrite =
-            actualDeviceCount < *pPhysicalDeviceCount ? actualDeviceCount : *pPhysicalDeviceCount;
-
-        for (uint32_t i = 0; i < toWrite; ++i) {
-            pPhysicalDevices[i] = inst->physical_devices_vec[i];
-        }
-
-        *pPhysicalDeviceCount = toWrite;
-
-        if (actualDeviceCount > *pPhysicalDeviceCount) {
             return VK_INCOMPLETE;
         }
 
@@ -2482,7 +2414,12 @@ VkResult ResourceTracker::on_vkGetAndroidHardwareBufferPropertiesANDROID(
 
     updateMemoryTypeBits(&pProperties->memoryTypeBits, mCaps.vulkanCapset.colorBufferMemoryIndex);
 
-    return getAndroidHardwareBufferPropertiesANDROID(mGralloc.get(), buffer, pProperties);
+    VK_FROM_HANDLE(gfxstream_vk_device, dev, device);
+    const auto* yuvFormatProperties =
+        (dev && dev->physical_device) ? &dev->physical_device->yuv_format_properties : nullptr;
+
+    return getAndroidHardwareBufferPropertiesANDROID(mGralloc.get(), yuvFormatProperties, buffer,
+                                                     pProperties);
 }
 
 VkResult ResourceTracker::on_vkGetMemoryAndroidHardwareBufferANDROID(
