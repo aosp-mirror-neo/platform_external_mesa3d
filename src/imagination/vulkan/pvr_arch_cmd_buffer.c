@@ -10158,7 +10158,7 @@ static bool pvr_is_stencil_store_load_needed(
 }
 
 VkResult
-pvr_cmd_buffer_insert_mid_frag_barrier_event(struct pvr_cmd_buffer *cmd_buffer,
+PVR_PER_ARCH(cmd_buffer_insert_mid_frag_barrier_event)(struct pvr_cmd_buffer *cmd_buffer,
                                              uint32_t src_stage_mask,
                                              uint32_t dst_stage_mask)
 {
@@ -10342,7 +10342,7 @@ void PVR_PER_ARCH(CmdPipelineBarrier2)(VkCommandBuffer commandBuffer,
 
    if (is_stencil_store_load_needed) {
       assert(render_pass);
-      result = pvr_cmd_buffer_insert_mid_frag_barrier_event(cmd_buffer,
+      result = pvr_arch_cmd_buffer_insert_mid_frag_barrier_event(cmd_buffer,
                                                             src_stage_mask,
                                                             dst_stage_mask);
       if (result != VK_SUCCESS)
@@ -10509,7 +10509,7 @@ void PVR_PER_ARCH(GetRenderingAreaGranularity)(
    pvr_get_render_area_granularity(device->pdevice, pGranularity);
 }
 
-void pvr_CmdBeginConditionalRenderingEXT(
+void PVR_PER_ARCH(CmdBeginConditionalRenderingEXT)(
    VkCommandBuffer commandBuffer,
    const VkConditionalRenderingBeginInfoEXT *pConditionalRenderingBegin)
 {
@@ -10528,7 +10528,7 @@ void pvr_CmdBeginConditionalRenderingEXT(
                                VK_CONDITIONAL_RENDERING_INVERTED_BIT_EXT;
 }
 
-void pvr_CmdEndConditionalRenderingEXT(VkCommandBuffer commandBuffer)
+void PVR_PER_ARCH(CmdEndConditionalRenderingEXT)(VkCommandBuffer commandBuffer)
 {
    VK_FROM_HANDLE(pvr_cmd_buffer, cmd_buffer, commandBuffer);
    struct pvr_cmd_buffer_state *state = &cmd_buffer->state;

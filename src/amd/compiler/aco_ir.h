@@ -10,8 +10,8 @@
 #include "aco_interface.h"
 #include "aco_opcodes.h"
 #include "aco_shader_info.h"
-#include "aco_util.h"
 
+#include "util/aco_util.h"
 #include "util/bitset.h"
 #include "util/compiler.h"
 #include "util/shader_stats.h"
@@ -1247,8 +1247,8 @@ struct Instruction {
       RegisterDemand register_demand;
    };
 
-   aco::span<Operand> operands;
-   aco::span<Definition> definitions;
+   span<Operand, uint16_t, relative_pointer<uint16_t>> operands;
+   span<Definition, uint16_t, relative_pointer<uint16_t>> definitions;
 
    constexpr bool usesModifiers() const noexcept;
 

@@ -2515,15 +2515,6 @@ tu6_emit_cs_config(struct tu_cs *cs,
                                   .threadsize = thrsz));
       }
    } else {
-      unsigned tile_height = (v->local_size[1] % 8 == 0)   ? 3
-                             : (v->local_size[1] % 4 == 0) ? 5
-                             : (v->local_size[1] % 2 == 0) ? 9
-                                                           : 17;
-      crb.add(SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0),
-                             .threadsize = thrsz_cs,
-                             .workgrouprastorderzfirsten = true,
-                             .wgtilewidth = 4, .wgtileheight = tile_height));
-
       crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = THREAD64));
 
       crb.add(A6XX_SP_CS_WIE_CNTL_0(.wgidconstid = work_group_id,
