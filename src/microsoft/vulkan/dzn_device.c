@@ -147,7 +147,6 @@ dzn_physical_device_get_extensions(struct dzn_physical_device *pdev)
       .KHR_synchronization2                  = true,
       .KHR_timeline_semaphore                = true,
       .KHR_uniform_buffer_standard_layout    = true,
-      .KHR_variable_pointers                 = true,
       .EXT_buffer_device_address             = pdev->shader_model >= D3D_SHADER_MODEL_6_6,
       .EXT_debug_marker                      = true,
       .EXT_depth_clip_control                = true,
@@ -754,8 +753,8 @@ dzn_physical_device_get_features(const struct dzn_physical_device *pdev,
       .multiview                          = true,
       .multiviewGeometryShader            = true,
       .multiviewTessellationShader        = false,
-      .variablePointersStorageBuffer      = true,
-      .variablePointers                   = true,
+      .variablePointersStorageBuffer      = false,
+      .variablePointers                   = false,
       .protectedMemory                    = false,
       .samplerYcbcrConversion             = false,
       .shaderDrawParameters               = true,
@@ -2312,34 +2311,6 @@ dzn_device_check_status(struct vk_device *dev)
    return VK_SUCCESS;
 }
 
-static bool
-dzn_device_needs_bindless(const struct vk_device *vk)
-{
-   const struct vk_features *f = &vk->enabled_features;
-
-   return f->descriptorIndexing ||
-          f->shaderUniformBufferArrayNonUniformIndexing ||
-          f->shaderSampledImageArrayNonUniformIndexing ||
-          f->shaderStorageBufferArrayNonUniformIndexing ||
-          f->shaderStorageImageArrayNonUniformIndexing ||
-          f->shaderInputAttachmentArrayNonUniformIndexing ||
-          f->shaderUniformTexelBufferArrayNonUniformIndexing ||
-          f->shaderStorageTexelBufferArrayNonUniformIndexing ||
-          f->descriptorBindingUniformBufferUpdateAfterBind ||
-          f->descriptorBindingSampledImageUpdateAfterBind ||
-          f->descriptorBindingStorageImageUpdateAfterBind ||
-          f->descriptorBindingStorageBufferUpdateAfterBind ||
-          f->descriptorBindingUniformTexelBufferUpdateAfterBind ||
-          f->descriptorBindingStorageTexelBufferUpdateAfterBind ||
-          f->descriptorBindingUpdateUnusedWhilePending ||
-          f->descriptorBindingPartiallyBound ||
-          f->descriptorBindingVariableDescriptorCount ||
-          f->runtimeDescriptorArray ||
-          f->bufferDeviceAddress ||
-          vk->enabled_extensions.EXT_descriptor_indexing ||
-          vk->enabled_extensions.EXT_buffer_device_address;
-}
-
 static VkResult
 dzn_device_create(struct dzn_physical_device *pdev,
                   const VkDeviceCreateInfo *pCreateInfo,
@@ -2509,7 +2480,10 @@ dzn_device_create(struct dzn_physical_device *pdev,
 
    device->support_static_samplers = true;
    device->bindless = (instance->debug_flags & DZN_DEBUG_BINDLESS) != 0 ||
-      dzn_device_needs_bindless(&device->vk);
+      device->vk.enabled_features.descriptorIndexing ||
+      device->vk.enabled_extensions.EXT_descriptor_indexing ||
+      device->vk.enabled_features.bufferDeviceAddress ||
+      device->vk.enabled_extensions.EXT_buffer_device_address;
 
    if (device->bindless) {
       uint32_t sampler_count = MIN2(pdev->options19.MaxSamplerDescriptorHeapSize, 4000);

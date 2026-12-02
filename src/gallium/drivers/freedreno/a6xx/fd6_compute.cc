@@ -27,8 +27,7 @@
 template <chip CHIP>
 static void
 cs_program_emit_local_size(struct fd_screen *screen, fd_crb &crb,
-                           struct ir3_shader_variant *v, uint16_t local_size[3],
-                           const uint32_t *num_groups)
+                           struct ir3_shader_variant *v, uint16_t local_size[3])
 {
    /*
     * Devices that do not support double threadsize take the threadsize from
@@ -40,14 +39,15 @@ cs_program_emit_local_size(struct fd_screen *screen, fd_crb &crb,
       .supports_double_threadsize ? thrsz : THREAD128;
 
    if (CHIP >= A7XX) {
-      bool z_column_order = ir3_cs_z_column_order(v, local_size, num_groups);
-      unsigned tile_height =
-         ir3_cs_wg_tile_height(local_size[1], z_column_order);
+      unsigned tile_height = (local_size[1] % 8 == 0)   ? 3
+                             : (local_size[1] % 4 == 0) ? 5
+                             : (local_size[1] % 2 == 0) ? 9
+                                                           : 17;
 
       crb.add(SP_CS_WGE_CNTL(CHIP,
          .linearlocalidregid = INVALID_REG,
          .threadsize = thrsz_cs,
-         .workgrouprastorderzfirsten = z_column_order,
+         .workgrouprastorderzfirsten = true,
          .wgtilewidth = 4,
          .wgtileheight = tile_height,
       ));
@@ -146,6 +146,9 @@ cs_program_emit(struct fd_screen *screen, fd_crb &crb, struct ir3_shader_variant
       ));
       crb.add(SP_CS_HYSTERESIS(CHIP, 0)); // Sometimes is 0x08000000
    }
+
+   if (!v->local_size_variable)
+      cs_program_emit_local_size<CHIP>(screen, crb, v, v->local_size);
 }
 
 template <chip CHIP>
@@ -252,9 +255,10 @@ fd6_launch_grid(struct fd_context *ctx, const struct pipe_grid_info *info) in_dt
          ));
       }
 
-      uint16_t wg[] = {local_size[0], local_size[1], local_size[2]};
-      cs_program_emit_local_size<CHIP>(ctx->screen, crb, cp->v, wg,
-                                       info->indirect ? NULL : num_groups);
+      if (cp->v->local_size_variable) {
+         uint16_t wg[] = {local_size[0], local_size[1], local_size[2]};
+         cs_program_emit_local_size<CHIP>(ctx->screen, crb, cp->v, wg);
+      }
 
       crb.add(SP_CS_NDRANGE_0(CHIP,
          .kerneldim = work_dim,

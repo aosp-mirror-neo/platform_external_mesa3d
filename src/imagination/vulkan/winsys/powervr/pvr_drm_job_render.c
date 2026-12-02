@@ -30,12 +30,10 @@
 #include <xf86drm.h>
 
 #include "drm-uapi/pvr_drm.h"
-#include "pvr_device_info.h"
 #include "pvr_drm.h"
 #include "pvr_drm_bo.h"
 #include "pvr_drm_job_common.h"
 #include "pvr_drm_job_render.h"
-#include "pvr_macros.h"
 #include "pvr_winsys.h"
 #include "pvr_winsys_helper.h"
 #include "util/macros.h"
@@ -150,10 +148,8 @@ static void pvr_drm_render_ctx_static_state_init(
    uint8_t *stream_ptr_start,
    uint32_t *stream_len_ptr)
 {
-   if (arch != PVR_DEVICE_ARCH_ROGUE) {
-      pvr_finishme("Missing support for creating a DRM render context for %s architecture",
-                   pvr_device_arch_to_str(arch));
-   }
+   /* TODO: handle non-rogue GPUs */
+   assert(arch == PVR_DEVICE_ARCH_ROGUE);
    struct pvr_rogue_winsys_render_ctx_static_state *ws_static_state =
       &create_info->static_state.rogue;
 

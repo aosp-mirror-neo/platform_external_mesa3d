@@ -146,27 +146,6 @@ TEST(FormatTable, get_entry_zs_gate)
    EXPECT_EQ(ETNA_FEATURE_S8, s8_uint->zs_gate);
 }
 
-TEST(FormatTable, get_entry_rs_gate)
-{
-   auto r16_uint = eil_get_format_entry(PIPE_FORMAT_R16_UINT);
-   EXPECT_TRUE(r16_uint->has_rs);
-   EXPECT_FALSE(r16_uint->rs_gated);
-
-   auto z16_unorm = eil_get_format_entry(PIPE_FORMAT_Z16_UNORM);
-   EXPECT_TRUE(z16_unorm->has_rs);
-   EXPECT_TRUE(z16_unorm->rs_gated);
-   EXPECT_EQ(ETNA_FEATURE_HALTI5, z16_unorm->rs_gate);
-}
-
-TEST(FormatTable, get_entry_blt)
-{
-   auto r8_unorm = eil_get_format_entry(PIPE_FORMAT_R8_UNORM);
-   EXPECT_TRUE(r8_unorm->has_blt);
-
-   auto r8_snorm = eil_get_format_entry(PIPE_FORMAT_R8_SNORM);
-   EXPECT_FALSE(r8_snorm->has_blt);
-}
-
 TEST(Format, is_emulated_z32f)
 {
    /* not defined */
@@ -225,10 +204,10 @@ TEST(Format, format_supports_sampling)
    /* feature not set */
    EXPECT_FALSE(eil_format_supports_sampling(&info, PIPE_FORMAT_S8X24_UINT));
    /* wrong feature */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI0);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI0);
    EXPECT_FALSE(eil_format_supports_sampling(&info, PIPE_FORMAT_S8X24_UINT));
    /* feature set */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI2);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI2);
    EXPECT_TRUE(eil_format_supports_sampling(&info, PIPE_FORMAT_S8X24_UINT));
 }
 
@@ -241,10 +220,10 @@ TEST(Format, format_supports_vertex_fetch)
    /* feature not set */
    EXPECT_FALSE(eil_format_supports_vertex_fetch(&info, PIPE_FORMAT_R8_UINT));
    /* wrong feature */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI0);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI0);
    EXPECT_FALSE(eil_format_supports_vertex_fetch(&info, PIPE_FORMAT_R8_UINT));
    /* feature set */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI2);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI2);
    EXPECT_TRUE(eil_format_supports_vertex_fetch(&info, PIPE_FORMAT_R8_UINT));
 }
 
@@ -257,10 +236,10 @@ TEST(Format, format_supports_rendering)
    /* feature not set */
    EXPECT_FALSE(eil_format_supports_rendering(&info, PIPE_FORMAT_R8_UINT));
    /* wrong feature */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI0);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI0);
    EXPECT_FALSE(eil_format_supports_rendering(&info, PIPE_FORMAT_R8_UINT));
    /* feature set */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI5);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI5);
    EXPECT_TRUE(eil_format_supports_rendering(&info, PIPE_FORMAT_R8_UINT));
 }
 
@@ -275,27 +254,9 @@ TEST(Format, format_supports_depth_stencil)
    /* feature not set */
    EXPECT_FALSE(eil_format_supports_depth_stencil(&info, PIPE_FORMAT_S8_UINT));
    /* wrong feature */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI0);
+   BITSET_SET(info.feature, ETNA_FEATURE_HALTI0);
    EXPECT_FALSE(eil_format_supports_depth_stencil(&info, PIPE_FORMAT_S8_UINT));
    /* feature set */
-   etna_core_enable_feature(&info, ETNA_FEATURE_S8);
+   BITSET_SET(info.feature, ETNA_FEATURE_S8);
    EXPECT_TRUE(eil_format_supports_depth_stencil(&info, PIPE_FORMAT_S8_UINT));
-}
-
-TEST(Format, format_supports_rs)
-{
-   etna_core_info info = {};
-
-   /* not supported */
-   EXPECT_FALSE(eil_format_supports_rs(&info, PIPE_FORMAT_R8_UNORM));
-   /* no gate */
-   EXPECT_TRUE(eil_format_supports_rs(&info, PIPE_FORMAT_R8G8B8A8_UNORM));
-   /* feature not set */
-   EXPECT_FALSE(eil_format_supports_rs(&info, PIPE_FORMAT_Z16_UNORM));
-   /* wrong feature */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI0);
-   EXPECT_FALSE(eil_format_supports_rs(&info, PIPE_FORMAT_Z16_UNORM));
-   /* feature set */
-   etna_core_enable_feature(&info, ETNA_FEATURE_HALTI5);
-   EXPECT_TRUE(eil_format_supports_rs(&info, PIPE_FORMAT_Z16_UNORM));
 }
