@@ -26,8 +26,15 @@ rust_ffi_static {
         "rust_global_args",
     ],
     rustlibs: [
+        "libcfg_if",
         "liblibc",
         "liblog_rust",
-        "libmagma_gpu_rutabaga",
+        "libmagma_gpu",
+        "librustix",
+        "libthiserror",
+        "libzerocopy",
+    ],
+    proc_macros: [
+        "libremain",
     ],
 }
