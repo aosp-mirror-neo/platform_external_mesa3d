@@ -3976,6 +3976,8 @@ typedef struct nir_loop {
     */
    bool divergent_continue;
    bool divergent_break;
+
+   uint8_t pass_flags;
 } nir_loop;
 
 static inline bool
@@ -5304,8 +5306,24 @@ nir_loop_successor_block(nir_loop *loop)
 nir_if *nir_block_get_following_if(nir_block *block);
 
 nir_loop *nir_block_get_following_loop(nir_block *block);
+nir_loop *nir_find_next_loop(nir_block *block);
+
+/* Macros for visiting loops. */
+
+#define nir_foreach_loop(loop, impl)                                \
+   for (nir_loop *loop = nir_find_next_loop(nir_start_block(impl)); \
+        loop != NULL;                                               \
+        loop = nir_find_next_loop(nir_loop_first_block(loop)))
+
+/* This skips nested loops. */
+#define nir_foreach_outermost_loop(loop, impl)                      \
+   for (nir_loop *loop = nir_find_next_loop(nir_start_block(impl)); \
+        loop != NULL;                                               \
+        loop = nir_find_next_loop(nir_loop_successor_block(loop)))
 
 nir_block **nir_block_get_predecessors_sorted(const nir_block *block, void *mem_ctx);
+
+nir_loop *nir_get_loop_from_first_loop_block(nir_block *block);
 
 void nir_index_ssa_defs(nir_function_impl *impl);
 unsigned nir_index_instrs(nir_function_impl *impl);
@@ -6515,6 +6533,7 @@ typedef struct nir_lower_tex_options {
    unsigned lower_sx10_external;
    unsigned lower_sx12_external;
    unsigned yuv_msb_aligned_external;
+   unsigned yuv_native_unorm_external;
    unsigned bt709_external;
    unsigned bt2020_external;
    unsigned yuv_full_range_external;
