@@ -194,7 +194,7 @@ rust_proc_macro {
     edition: "2021",
     crate_root: "proc/lib.rs",
     crate_name: "mesa_util_proc",
-    rustlibs: [
+    rlibs: [
         "libsyn",
     ],
 }
@@ -211,7 +211,7 @@ rust_library_rlib {
         "rust_2024_lint_args",
         "rust_global_args",
     ],
-    rustlibs: [
+    rlibs: [
         "libmesa_util_bindings",
     ],
     static_libs: [
