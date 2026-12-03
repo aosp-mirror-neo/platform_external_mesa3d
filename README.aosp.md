@@ -114,6 +114,23 @@ This would avoid churn for those who often re-create full Android trees.
     git push goog HEAD:refs/for/main
 ```
 
+- *Recovering from a reverted upstream merge (Revert + Reland)*:
+
+  If a previous `Merge remote-tracking branch 'goog/upstream-main'` commit was reverted (e.g., by
+  Android Culprit Assistant), running `git merge goog/upstream-main` directly will produce
+  unexpected merge conflicts **and silently drop** the rest of the previously reverted upstream
+  commits. This happens because `git revert` undoes file contents without removing the reverted
+  merge's upstream SHA from Git's ancestry (`git merge-base`).
+
+  Do **not** resolve those conflicts manually. Instead, revert the revert commit first, then merge
+  `goog/upstream-main` and regenerate `Android.bp` (resulting in a 3-commit update stack):
+
+  ```sh
+  git revert <revert-of-merge-commit-sha>  # Restore previously merged upstream commits
+  git merge goog/upstream-main             # Merges cleanly with zero conflicts
+  ./meson2hermetic.sh                      # Regenerate Android.bp files
+  ```
+
 Currently, we are updating Mesa every 2 weeks.
 
 ### 2.5 Future Goal: Full Update Automation
@@ -174,7 +191,9 @@ in [Appendix II, B](#b-temporary-antipatterns-branchesprebuilts-that-are-more-ea
 1. **Handling Breakages and Regressions**:
 
    - If an upstream update introduces a breaking change not caught by Android CI:
-     - Revert the AOSP update commits; OR
+     - Revert the AOSP update commits (when subsequently re-syncing, follow the
+       *Revert + Reland* steps in Section 2.4 to avoid merge conflicts and silent upstream
+       divergence); OR
      - Revert the offending commit in upstream Mesa and perform a subsequent sync.
    - Downstream workarounds or temporary patches in AOSP are strictly forbidden.
 
