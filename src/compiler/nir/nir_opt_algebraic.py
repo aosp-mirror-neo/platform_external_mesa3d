@@ -573,28 +573,28 @@ optimizations.extend([
 
    (('fdph', a, b), ('fdot4', ('vec4', 'a.x', 'a.y', 'a.z', 1.0), b), 'options->lower_fdph'),
 
-   (('fdot4', a, 0.0), 0.0, 'true', TestStatus.XFAIL), # XFAIL is that fdot(NaN, 0.0...) produces 0.0 instead of NaN.
-   (('fdot3', a, 0.0), 0.0, 'true', TestStatus.XFAIL),
-   (('fdot2', a, 0.0), 0.0, 'true', TestStatus.XFAIL),
+   (('fdot4(nnan,nsz)', a, 0.0), 0.0),
+   (('fdot3(nnan,nsz)', a, 0.0), 0.0),
+   (('fdot2(nnan,nsz)', a, 0.0), 0.0),
 
    (('fdot4', ('vec4', a, b,   c,   1.0), d), ('fdph',  ('vec3', a, b, c), d), '!options->lower_fdph'),
-   (('fdot4', ('vec4', a, 0.0, 0.0, 0.0), b), ('fmul', a, 'b.x'), 'true', TestStatus.XFAIL), # XFAIL is that fdot(vec(-1.0, 0.0...), 0.0) produces -0.0 instead of 0.0.
-   (('fdot4', ('vec4', a, b,   0.0, 0.0), c), ('fdot2', ('vec2', a, b), c), 'true', TestStatus.XFAIL),
-   (('fdot4', ('vec4', a, b,   c,   0.0), d), ('fdot3', ('vec3', a, b, c), d), 'true', TestStatus.XFAIL),
-   (('fdot4', 'a(w_is_zero)', b), ('fdot3', 'a.xyz', 'b.xyz'), 'true', TestStatus.XFAIL), # XFAIL is that fdot((1,-1,0,0), (0,.12345,1,inf) produces -.12345 instead of -nan)
-   (('fdot4', 'a(z_is_zero)', b), ('fdot3', 'a.xyw', 'b.xyw'), 'true', TestStatus.XFAIL),
-   (('fdot4', 'a(y_is_zero)', b), ('fdot3', 'a.xzw', 'b.xzw'), 'true', TestStatus.XFAIL),
-   (('fdot4', 'a(x_is_zero)', b), ('fdot3', 'a.yzw', 'b.yzw'), 'true', TestStatus.XFAIL),
+   (('fdot4(nnan,nsz)', ('vec4', a, 0.0, 0.0, 0.0), b), ('fmul', a, 'b.x')),
+   (('fdot4(nnan,nsz)', ('vec4', a, b,   0.0, 0.0), c), ('fdot2', ('vec2', a, b), c)),
+   (('fdot4(nnan,nsz)', ('vec4', a, b,   c,   0.0), d), ('fdot3', ('vec3', a, b, c), d)),
+   (('fdot4(nnan,nsz)', 'a(w_is_zero)', b), ('fdot3', 'a.xyz', 'b.xyz')),
+   (('fdot4(nnan,nsz)', 'a(z_is_zero)', b), ('fdot3', 'a.xyw', 'b.xyw')),
+   (('fdot4(nnan,nsz)', 'a(y_is_zero)', b), ('fdot3', 'a.xzw', 'b.xzw')),
+   (('fdot4(nnan,nsz)', 'a(x_is_zero)', b), ('fdot3', 'a.yzw', 'b.yzw')),
 
-   (('fdot3', ('vec3', a, 0.0, 0.0), b), ('fmul', a, 'b.x'), 'true', TestStatus.XFAIL),
-   (('fdot3', ('vec3', a, b,   0.0), c), ('fdot2', ('vec2', a, b), c), 'true', TestStatus.XFAIL),
-   (('fdot3', 'a(x_is_zero)', b), ('fdot2', 'a.yz', 'b.yz'), 'true', TestStatus.XFAIL),
-   (('fdot3', 'a(y_is_zero)', b), ('fdot2', 'a.xz', 'b.xz'), 'true', TestStatus.XFAIL),
-   (('fdot3', 'a(z_is_zero)', b), ('fdot2', 'a.xy', 'b.xy'), 'true', TestStatus.XFAIL),
+   (('fdot3(nnan,nsz)', ('vec3', a, 0.0, 0.0), b), ('fmul', a, 'b.x')),
+   (('fdot3(nnan,nsz)', ('vec3', a, b,   0.0), c), ('fdot2', ('vec2', a, b), c)),
+   (('fdot3(nnan,nsz)', 'a(x_is_zero)', b), ('fdot2', 'a.yz', 'b.yz')),
+   (('fdot3(nnan,nsz)', 'a(y_is_zero)', b), ('fdot2', 'a.xz', 'b.xz')),
+   (('fdot3(nnan,nsz)', 'a(z_is_zero)', b), ('fdot2', 'a.xy', 'b.xy')),
 
-   (('fdot2', ('vec2', a, 0.0), b), ('fmul', a, 'b.x'), 'true', TestStatus.XFAIL),
-   (('fdot2', 'a(x_is_zero)', b), ('fmul', 'a.y', 'b.y'), 'true', TestStatus.XFAIL),
-   (('fdot2', 'a(y_is_zero)', b), ('fmul', 'a.x', 'b.x'), 'true', TestStatus.XFAIL),
+   (('fdot2(nnan,nsz)', ('vec2', a, 0.0), b), ('fmul', a, 'b.x')),
+   (('fdot2(nnan,nsz)', 'a(x_is_zero)', b), ('fmul', 'a.y', 'b.y')),
+   (('fdot2(nnan,nsz)', 'a(y_is_zero)', b), ('fmul', 'a.x', 'b.x')),
    (('fdot2', a, 1.0), ('fadd', 'a.x', 'a.y')),
 
    # If x >= 0 and x <= 1: fsat(1 - x) == 1 - fsat(x) trivially
@@ -813,6 +813,18 @@ optimizations.extend([
    (('iand', ('ieq', a, b), ('ine', a, b)), False),
    (('iand', ('ilt', a, b), ('ilt', b, a)), False),
    (('iand', ('ult', a, b), ('ult', b, a)), False),
+
+   (('ixor', ('feq', a, b), ('fneu', a, b)), True),
+   (('ixor', ('flt', 'a(is_a_number)', 'b(is_a_number)'), ('fge', a, b)), True),
+   (('ixor', ('ieq', a, b), ('ine', a, b)), True),
+   (('ixor', ('ilt', a, b), ('ige', a, b)), True),
+   (('ixor', ('ult', a, b), ('uge', a, b)), True),
+
+   (('ior', ('feq', a, b), ('fneu', a, b)), True),
+   (('ior', ('flt', 'a(is_a_number)', 'b(is_a_number)'), ('fge', a, b)), True),
+   (('ior', ('ieq', a, b), ('ine', a, b)), True),
+   (('ior', ('ilt', a, b), ('ige', a, b)), True),
+   (('ior', ('ult', a, b), ('uge', a, b)), True),
 
    (('ieq', 'a', ('inot', 'a')), False),
    (('ine', 'a', ('inot', 'a')), True),
@@ -1043,6 +1055,7 @@ optimizations.extend([
    (('bcsel', a, b, a), ('iand', a, b)),
    (('bcsel', a, b, True), ('ior', ('inot', a), b)),
    (('bcsel', a, False, b), ('iand', ('inot', a), b)),
+   (('bcsel', a, ('inot', 'b@1'), b), ('ixor', a, b)),
    (('fmin', a, a), ('fcanonicalize', a)),
    (('fmax', a, a), ('fcanonicalize', a)),
    (('imin', a, a), a),
@@ -1453,6 +1466,9 @@ for s in [8, 16, 32, 64]:
        (('bcsel', ('ilt', 'a@{}'.format(s), b), b, a), ('imax', a, b), '!'+lower_imax),
        (('bcsel', ('ige', 'a@{}'.format(s), b), b, a), ('imin', a, b), '!'+lower_imin),
        (('bcsel', ('ige', 'b@{}'.format(s), a), b, a), ('imax', a, b), '!'+lower_imax),
+
+       (('bcsel', ('ilt', '#b(int)', 'a@{}'.format(s)), b, ('imax', a, '#c(int)')),
+        ('imin', ('imax', a, c), b), '!'+lower_imin, when('c <= b')),
 
        (('ior', ('ilt(is_used_once)', f'a@{s}', b), ('ilt', a, c)), ('ilt', a, ('imax', b, c)), '!'+lower_imax),
        (('ior', ('ilt(is_used_once)', f'a@{s}', c), ('ilt', b, c)), ('ilt', ('imin', a, b), c), '!'+lower_imin),
@@ -3828,6 +3844,7 @@ late_optimizations = [
    (('ior', ('flt', a, b), ('flt', b, a)), ('fneo', a, b), 'options->has_fneo_fcmpu'),
    (('flt', 0.0, ('fabs', a)), ('fneo', 0.0, a), 'options->has_fneo_fcmpu'),
 
+   (('iand', ('fneo', 0.0, a), ('flt', '#b(is_a_number)', ('fabs', a))), ('flt', ('fmax', 0.0, b), ('fabs', a))),
 
    # These don't interfere with the previous optimizations which include this
    # in the search expression, because nir_algebraic_impl visits instructions
@@ -3854,6 +3871,8 @@ late_optimizations = [
 
    # combine imul and iadd to imad
    (('iadd@32', ('imul(is_only_used_by_iadd)', a, b), c), ('imad', a, b, c), 'options->has_imad32'),
+   (('iadd@16', ('imul(is_only_used_by_iadd)', a, b), c), ('imad', a, b, c), 'options->has_imad16'),
+   (('iadd@8', ('imul(is_only_used_by_iadd)', a, b), c), ('imad', a, b, c), 'options->has_imad8'),
 
    # Drivers do not actually implement udiv_aligned_4, it is just used to
    # optimize scratch lowering.
@@ -3965,6 +3984,9 @@ late_optimizations.extend([
    (('iadd', a, ('ineg', 'b')), ('isub', 'a', 'b'), 'options->has_isub || options->lower_ineg'),
    (('ineg', a), ('isub', 0, a), 'options->lower_ineg'),
    (('iabs', a), ('imax', a, ('ineg', a)), 'options->lower_iabs'),
+
+   (('~fsub(is_only_used_as_float)', ('fadd', a, b), a), b),
+   (('~fadd(is_only_used_as_float)', a, ('fsub', b, a)), b),
 ])
 
 for s in [8, 16, 32, 64]:
@@ -4263,7 +4285,7 @@ for s in [16, 32, 64]:
        (('~fadd@{}'.format(s), 1.0, ('fmul(is_used_once)', c , ('fadd', b, -1.0 ))), ('fadd', ('fadd', 1.0, ('fneg', c)), ('fmul', b, c)), 'options->lower_flrp{}'.format(s)),
     ])
 
-for op in ['fadd']:
+for op in ['fadd', 'fmul', 'fmulz']:
     late_optimizations += [
         (('bcsel', a, (op + '(is_used_once)', b, c), (op, b, d)), (op, b, ('bcsel', a, c, d))),
         (('bcsel', a, (op, b, c), (op + '(is_used_once)', b, d)), (op, b, ('bcsel', a, c, d))),

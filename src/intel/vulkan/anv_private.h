@@ -4639,6 +4639,7 @@ struct anv_cmd_graphics_state {
     */
    struct anv_vertex_binding vertex_bindings[HW_MAX_VBS];
    bool                      xfb_enabled;
+   bool                      xfb_bindings_emitted;
    struct anv_xfb_binding    xfb_bindings[MAX_XFB_BUFFERS];
 
 
@@ -5620,6 +5621,14 @@ anv_gfx_has_stage(const struct anv_cmd_graphics_state *gfx,
                   mesa_shader_stage stage)
 {
    return (gfx->active_stages & mesa_to_vk_shader_stage(stage)) != 0;
+}
+
+/* Whether the currently bound gfx pipeline uses streamout output */
+static inline bool
+anv_gfx_uses_streamout(const struct anv_cmd_graphics_state *gfx)
+{
+   return gfx->active_stages != 0 &&
+          gfx->shaders[gfx->streamout_stage]->xfb_info != NULL;
 }
 
 static inline bool

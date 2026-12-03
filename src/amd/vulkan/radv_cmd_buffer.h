@@ -195,6 +195,12 @@ struct radv_attachment {
 
    /* iview is an MSRTSS transient image that is rendered to. */
    bool msrtss;
+
+   /* The internal multisampled image of VK_EXT_multisampled_render_to_single_sampled is only resolved
+    * when the store op is VK_ATTACHMENT_STORE_OP_STORE.
+    */
+   bool skip_msrtss_resolve; /* Color or depth. */
+   bool skip_msrtss_stencil_resolve;
 };
 
 struct radv_rendering_state {
@@ -560,6 +566,9 @@ struct radv_cmd_buffer {
          uint32_t follower_value;         /* Current value of the follower. */
          uint32_t emitted_follower_value; /* Last value emitted by the follower. */
       } sem;
+
+      /** Whether it's inside a gang compute begin/end session. */
+      bool compute_active;
    } gang;
 
    /**
@@ -767,6 +776,11 @@ struct radv_dispatch_info {
     * must still be aligned.
     */
    uint32_t offsets[3];
+
+   /**
+    * A variable block size if the compute shader declares that it's variable.
+    */
+   uint32_t variable_block_size[3];
 
    /**
     * Whether it's an unaligned compute dispatch.

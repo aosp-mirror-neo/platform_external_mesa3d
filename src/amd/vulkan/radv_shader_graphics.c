@@ -19,6 +19,7 @@
 #include "radv_formats.h"
 #include "radv_instance.h"
 #include "radv_physical_device.h"
+#include "radv_pipeline_cache.h"
 #include "radv_shader.h"
 #include "radv_shader_args.h"
 #include "vk_graphics_state.h"
@@ -1181,13 +1182,13 @@ radv_graphics_shaders_link_varyings(struct radv_shader_stage *stages, enum amd_g
 
       /* Run algebraic optimizations on shaders that changed. */
       if (p & nir_progress_producer) {
-         radv_optimize_nir_algebraic(producer, false, false, gfx_level);
+         radv_optimize_nir_algebraic_early(producer);
          NIR_PASS(_, producer, nir_opt_undef);
 
          highest_changed_producer = i;
       }
       if (p & nir_progress_consumer) {
-         radv_optimize_nir_algebraic(consumer, false, false, gfx_level);
+         radv_optimize_nir_algebraic_early(consumer);
          NIR_PASS(_, consumer, nir_opt_undef);
       }
    }
@@ -1209,11 +1210,11 @@ radv_graphics_shaders_link_varyings(struct radv_shader_stage *stages, enum amd_g
 
       /* Run algebraic optimizations on shaders that changed. */
       if (p & nir_progress_producer) {
-         radv_optimize_nir_algebraic(producer, true, false, gfx_level);
+         radv_optimize_nir_algebraic_early(producer);
          NIR_PASS(_, producer, nir_opt_undef);
       }
       if (p & nir_progress_consumer) {
-         radv_optimize_nir_algebraic(consumer, true, false, gfx_level);
+         radv_optimize_nir_algebraic_early(consumer);
          NIR_PASS(_, consumer, nir_opt_undef);
       }
    }
@@ -1834,6 +1835,28 @@ radv_get_num_raster_vertices_per_prim(enum amd_gfx_level gfx_level, const struct
 }
 
 void
+radv_graphics_state_key_init(const struct radv_compiler_info *compiler_info, struct radv_graphics_state_key *key)
+{
+   memset(key, 0, sizeof(*key));
+
+   key->vrs_may_be_enabled = compiler_info->ac->gfx_level >= GFX10_3;
+   key->adjust_frag_coord_z = compiler_info->ac->has_vrs_frag_pos_z_bug;
+
+   /* Assume everything is unknown or dynammic by default. */
+   key->vs.has_prolog = true;
+   key->ps.color_outputs_need_epilog = true;
+   key->ps.depth_output_needs_epilog = true;
+   key->ps.stencil_output_needs_epilog = true;
+   key->ps.sample_mask_output_needs_epilog = true;
+   key->dynamic_rasterization_samples = true;
+   key->dynamic_provoking_vtx_mode = true;
+   key->smooth_lines_may_be_enabled = true;
+   key->custom_sample_locs_may_be_enabled = true;
+   key->rs.polygon_mode_unknown = true;
+   key->ms.alpha_to_coverage_unknown = true;
+}
+
+void
 radv_graphics_shaders_spirv_to_nir(const struct radv_compiler_info *compiler_info, struct radv_shader_stage *stages,
                                    bool is_internal)
 {
@@ -1851,7 +1874,7 @@ radv_graphics_shaders_spirv_to_nir(const struct radv_compiler_info *compiler_inf
    }
 }
 
-void
+static void
 radv_graphics_shaders_compile(const struct radv_compiler_info *compiler_info, struct radv_shader_stage *stages,
                               const struct radv_graphics_state_key *gfx_state, bool noop_fs,
                               struct radv_shader_debug_info *debug, struct radv_shader_binary **binaries,
@@ -2204,6 +2227,34 @@ radv_graphics_shaders_compile(const struct radv_compiler_info *compiler_info, st
    /* Compile NIR shaders to AMD assembly. */
    radv_graphics_shaders_nir_to_asm(compiler_info, stages, gfx_state, active_nir_stages, debug, binaries, gs_copy_debug,
                                     gs_copy_binary);
+}
+
+void
+radv_graphics_shaders_create(struct radv_device *device, struct vk_pipeline_cache *cache,
+                             struct radv_shader_stage *stages, const struct radv_graphics_state_key *gfx_state,
+                             bool skip_cache, bool noop_fs, struct radv_shader **shaders,
+                             struct radv_shader **gs_copy_shader)
+{
+   struct radv_shader_binary *binaries[MESA_VULKAN_SHADER_STAGES] = {NULL};
+   struct radv_shader_debug_info debug[MESA_VULKAN_SHADER_STAGES] = {0};
+   struct radv_shader_binary *gs_copy_binary = NULL;
+   struct radv_shader_debug_info gs_copy_debug = {0};
+
+   radv_graphics_shaders_compile(&device->compiler_info, stages, gfx_state, noop_fs, debug, binaries, &gs_copy_debug,
+                                 &gs_copy_binary);
+
+   for (uint32_t i = 0; i < MESA_VULKAN_SHADER_STAGES; i++) {
+      if (!binaries[i])
+         continue;
+
+      shaders[i] = radv_shader_create(device, cache, binaries[i], skip_cache, &debug[i]);
+      free(binaries[i]);
+   }
+
+   if (gs_copy_binary) {
+      *gs_copy_shader = radv_shader_create(device, cache, gs_copy_binary, skip_cache, &gs_copy_debug);
+      free(gs_copy_binary);
+   }
 }
 
 struct radv_vgt_shader_key

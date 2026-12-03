@@ -99,6 +99,7 @@ fn nir_opts(arch: u8, merge_wg: bool) -> nir_shader_compiler_options {
         },
         lower_mediump_io: Some(pan_nir_lower_mediump_io),
         io_options: nir_io_has_intrinsics | nir_io_non_interpolated_as_uint,
+        has_store_global_bounded: arch >= 12,
         ..Default::default()
     }
 }
@@ -318,8 +319,9 @@ pub extern "C" fn kraid_compile_nir(
         pass!(s.opt_promote_consts(&mut info.fau));
     }
     pass!(s.opt_exec_units());
+    pass!(s.legalize_early());
     pass!(s.schedule_for_pressure());
-    pass!(s.legalize());
+    pass!(s.legalize_late());
     // Shader::assign_registers() uses pass!() internally
     s.assign_registers();
     pass!(s.lower_copy());

@@ -372,6 +372,8 @@ index("nir_cmat_signed", "cmat_signed_mask")
 index("nir_op", "alu_op")
 index("unsigned", "neg_lo_amd")
 index("unsigned", "neg_hi_amd")
+index("unsigned", "submat_a")
+index("unsigned", "submat_b")
 
 # For Intel DPAS instrinsic.
 index("unsigned", "systolic_depth")
@@ -985,6 +987,7 @@ intrinsic("global_atomic_2x32",  src_comp=[2, 0], dest_comp=0, indices=[ACCESS, 
 intrinsic("global_atomic_amd",  src_comp=[1, 1, 0], dest_comp=0, indices=[ACCESS, BASE, ATOMIC_OP])
 intrinsic("global_atomic_agx",  src_comp=[1, 1, 0], dest_comp=0, indices=[ACCESS, ATOMIC_OP, SIGN_EXTEND])
 intrinsic("global_atomic_nv",  src_comp=[1, 1, 0], dest_comp=0, indices=[ACCESS, BASE, ATOMIC_OP])
+intrinsic("global_atomic_pan",  src_comp=[1, 0], dest_comp=0, indices=[ACCESS, BASE, ATOMIC_OP])
 intrinsic("global_atomic_pco",  src_comp=[3], dest_comp=0, indices=[ACCESS, ATOMIC_OP], bit_sizes=[32])
 
 intrinsic("deref_atomic_swap",  src_comp=[-1, 0, 0], dest_comp=0, indices=[ACCESS, ATOMIC_OP])
@@ -997,6 +1000,7 @@ intrinsic("global_atomic_swap_2x32",  src_comp=[2, 0, 0], dest_comp=0, indices=[
 intrinsic("global_atomic_swap_amd",  src_comp=[1, 1, 0, 0], dest_comp=0, indices=[ACCESS, BASE, ATOMIC_OP])
 intrinsic("global_atomic_swap_agx",  src_comp=[1, 0, 0, 1], dest_comp=0, indices=[ACCESS, ATOMIC_OP, SIGN_EXTEND])
 intrinsic("global_atomic_swap_nv",  src_comp=[1, 0, 0], dest_comp=0, indices=[ACCESS, BASE, ATOMIC_OP])
+intrinsic("global_atomic_swap_pan",  src_comp=[1, 0, 0], dest_comp=0, indices=[ACCESS, BASE, ATOMIC_OP])
 intrinsic("global_atomic_swap_pco",  src_comp=[4], dest_comp=0, indices=[ACCESS, ATOMIC_OP], bit_sizes=[32])
 
 def system_value(name, dest_comp, indices=[], bit_sizes=[32], can_reorder=True):
@@ -1461,6 +1465,8 @@ store("task_payload", [1], [BASE, ACCESS, WRITE_MASK, ALIGN_MUL, ALIGN_OFFSET])
 store("global", [1], [WRITE_MASK, ACCESS, ALIGN_MUL, ALIGN_OFFSET])
 # src[] = { value, address }.
 store("global_2x32", [2], [WRITE_MASK, ACCESS, ALIGN_MUL, ALIGN_OFFSET])
+# src[] = { value, base_address, offset, bound }.
+store("global_bounded", [1, 1, 1], [WRITE_MASK, ACCESS, ALIGN_MUL, ALIGN_OFFSET])
 # src[] = { base_address, offset }.
 store("global_offset", [1, 1], [BASE, WRITE_MASK, ACCESS, ALIGN_MUL, ALIGN_OFFSET, OFFSET_SHIFT])
 # src[] = { value, offset }.
@@ -1805,8 +1811,12 @@ system_value("raw_vertex_offset", 1)
 # source is one 32-bit register per lane: src0 = A, src1 = B, src2 = C,
 # result = A * B + C. src_type is the multiplicand (A/B) type and selects the
 # MMUL variant: float32 -> f32, float16 -> v2f16, int8 -> v4s8, uint8 -> v4u8.
+# An fp16 source register holds a 4x8 matrix with two adjacent columns per
+# lane, and submat_a/submat_b select which 4x4 column half of A and B the
+# multiply reads: 0 = columns 0-3, 1 = columns 4-7. Other variants read the
+# whole register and ignore the selectors.
 intrinsic("cmat_muladd_pan", src_comp=[1, 1, 1], dest_comp=1, bit_sizes=[32],
-          indices=[SRC_TYPE], flags=SUBGROUP_FLAGS)
+          indices=[SRC_TYPE, SUBMAT_A, SUBMAT_B], flags=SUBGROUP_FLAGS)
 
 # Intrinsics used by the Midgard/Bifrost blend pipeline. These are defined
 # within a blend shader to read/write the raw value from the tile buffer,
@@ -1894,19 +1904,19 @@ store("tile_pan", [1, 1, 1], indices=[ACCESS, SRC_TYPE, IO_SEMANTICS])
 
 # Load converted memory given an address and a conversion descriptor
 # src[] = { address, conversion }
-load("global_cvt_pan", [1, 1], indices=[DEST_TYPE, ACCESS], flags=[CAN_ELIMINATE])
+load("global_cvt_pan", [1, 1], indices=[BASE, DEST_TYPE, ACCESS], flags=[CAN_ELIMINATE])
 
 # Store a value to memory with conversion given an address and a conversion
 # descriptor.  The hardware also supports AUTO32, meaning a global store without
 # any conversion for 32-bit values, this behaviour can be enabled by setting
 # SRC_TYPE = `32` (using nir_type_invalid instead of real types).
 # src[] = { value, address, conversion }
-store("global_cvt_pan", [1, 1], indices=[SRC_TYPE, ACCESS])
+store("global_cvt_pan", [1, 1], indices=[BASE, SRC_TYPE, ACCESS])
 
 # Same exact opcode as store_global, but used to tag a gl_PointSize write.
 # This is needed to later mask out the write in the backend.
 # src[] = { value, address }
-store("global_psiz_pan", [1], indices=[WRITE_MASK, ACCESS])
+store("global_psiz_pan", [1], indices=[BASE, WRITE_MASK, ACCESS])
 
 # Base index of the output buffer passed into the IDVS on Valhall.
 system_value("idvs_output_buf_index_pan", 1, bit_sizes=[32])
@@ -1981,6 +1991,11 @@ intrinsic("blend_pan", [1, 1, 4], indices=[IO_SEMANTICS, SRC_TYPE])
 intrinsic("blend2_pan", [1, 1, 4, 4],
           indices=[IO_SEMANTICS, SRC_TYPE, DEST_TYPE])
 barrier("blend_return_pan")
+
+# src[] = { address }.
+load("global_pan", [1], [BASE, ACCESS], [CAN_ELIMINATE])
+# src[] = { value, address }.
+store("global_pan", [1], [BASE, ACCESS])
 
 # System values for SPV_ARM_core_builtins
 system_value("core_count_arm", 1, bit_sizes=[32])

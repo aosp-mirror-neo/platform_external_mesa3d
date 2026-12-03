@@ -22,26 +22,28 @@ add_gpus([
         GPUId(225),
     ], A2xxGPUInfo(gmem_size = 512 * 1024))
 
+# The HW places each SP's pvtmem at SP id * TOTALPVTMEMSIZE (seen on a530),
+# and only the first such region gets written on a306.
 add_gpus([
         GPUId(305),
-    ], A3xxGPUInfo(gmem_size = 256 * 1024))
+    ], A3xxGPUInfo(gmem_size = 256 * 1024, num_sp_cores = 1))
 
 add_gpus([
         GPUId(chip_id=0x03000512, name="FD305B"),
         GPUId(chip_id=0x03000620, name="FD306A"),
-    ], A3xxGPUInfo(gmem_size = 128 * 1024))
+    ], A3xxGPUInfo(gmem_size = 128 * 1024, num_sp_cores = 1))
 
 add_gpus([
-        GPUId(307, 0x03000600),
-    ], A3xxGPUInfo(gmem_size = 128 * 1024))
+        GPUId(307, 0x03000600), # a306
+    ], A3xxGPUInfo(gmem_size = 128 * 1024, num_sp_cores = 1))
 
 add_gpus([
         GPUId(320),
-    ], A3xxGPUInfo(gmem_size = 512 * 1024))
+    ], A3xxGPUInfo(gmem_size = 512 * 1024, num_sp_cores = 4))
 
 add_gpus([
         GPUId(330),
-    ], A3xxGPUInfo(gmem_size = 1024 * 1024))
+    ], A3xxGPUInfo(gmem_size = 1024 * 1024, num_sp_cores = 4))
 
 add_gpus([
         GPUId(405),
@@ -144,6 +146,7 @@ a6xx_gen1_low = GPUProps(
         draw_auto_stale_stride_quirk = True,
         predicated_binning_quirk = True,
         depth_bounds_require_depth_test_quirk = True,
+        QCTDD05884411 = True,
 
         has_gmem_fast_clear = False,
         has_hw_multiview = False,
@@ -165,6 +168,7 @@ a6xx_gen1 = GPUProps(
         draw_auto_stale_stride_quirk = True,
         predicated_binning_quirk = True,
         depth_bounds_require_depth_test_quirk = True,
+        QCTDD05884411 = True,
     )
 
 a6xx_gen2 = GPUProps(
@@ -179,6 +183,7 @@ a6xx_gen2 = GPUProps(
         depth_bounds_require_depth_test_quirk = True, # TODO: check if true
         has_dp2acc = False, # TODO: check if true
         has_8bpp_ubwc = False,
+        QCTDD05884411 = True,
     )
 
 a6xx_gen3 = GPUProps(
@@ -208,6 +213,7 @@ a6xx_gen3 = GPUProps(
         # Be safe and don't enable it either.
         # supports_linear_mipmap_threshold_in_blocks = True,
         round_robin_errata = True,
+        QCTDD05884411 = True,
     )
 
 a6xx_gen4 = GPUProps(

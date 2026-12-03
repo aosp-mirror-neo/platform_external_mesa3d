@@ -2766,7 +2766,14 @@ ethosu_lower_concatenation(struct ethosu_subgraph *subgraph,
       operation->pooling.type = ETHOSU_POOLING_TYPE_SUM;
    operation->pooling.nop = true;
 
-   set_feature_maps(subgraph, poperation->input_tensors[input_idx], poperation->output_tensors[0], operation);
+   struct pipe_tensor *input = poperation->input_tensors[input_idx];
+
+   if (input->data)
+      set_constant_tensor_data_feature_map(subgraph, input, input->data,
+                                           &operation->ifm);
+   else
+      set_feature_map(subgraph, input, &operation->ifm);
+   set_feature_map(subgraph, poperation->output_tensors[0], &operation->ofm);
 
    operation->ofm.shape = operation->ifm.shape;
    unsigned offset =
@@ -3055,7 +3062,11 @@ ethosu_lower_batch_matmul(struct ethosu_subgraph *subgraph,
    product_tensor = ethosu_add_internal_tensor(subgraph, product_shape, 4);
 
    set_feature_map(subgraph, input, &input_fm);
-   set_feature_map(subgraph, input2, &input2_fm);
+   if (input2->data)
+      set_constant_tensor_data_feature_map(subgraph, input2, input2->data,
+                                           &input2_fm);
+   else
+      set_feature_map(subgraph, input2, &input2_fm);
 
    if (!poperation->batch_matmul.adj_y) {
       input2_transposed_tensor =
@@ -3114,7 +3125,10 @@ ethosu_lower_strided_slice(struct ethosu_subgraph *subgraph,
                            struct ethosu_operation *operation)
 {
    operation->type = ETHOSU_OPERATION_TYPE_POOLING;
-   operation->pooling.type = ETHOSU_POOLING_TYPE_AVG;
+   if (ethosu_ml_device(subgraph->base.device)->is_u65)
+      operation->pooling.type = ETHOSU_POOLING_TYPE_AVG;
+   else
+      operation->pooling.type = ETHOSU_POOLING_TYPE_SUM;
    operation->round_mode = ETHOSU_ROUNDING_NATURAL;
 
    set_feature_maps(subgraph, poperation->input_tensors[0], poperation->output_tensors[0], operation);
@@ -3137,9 +3151,21 @@ ethosu_lower_strided_slice(struct ethosu_subgraph *subgraph,
       case 2:
          address_offset += poperation->slice.begin[i] * operation->ifm.stride.x;
          break;
-      case 3:
-         address_offset += poperation->slice.begin[i] * operation->ifm.stride.c;
+      case 3: {
+         unsigned offset = poperation->slice.begin[i];
+
+         if (operation->ifm.tensor->layout == ETHOSU_LAYOUT_NHWC) {
+            address_offset += offset * operation->ifm.stride.c;
+         } else if (operation->ifm.tensor->layout == ETHOSU_LAYOUT_NHCWB16) {
+            unsigned elem_size = 1 << operation->ifm.precision;
+
+            address_offset += (offset / 16) * operation->ifm.stride.c +
+                              (offset % 16) * elem_size;
+         } else {
+            UNREACHABLE("Unsupported layout");
+         }
          break;
+      }
       }
    }
 
@@ -3343,6 +3369,15 @@ ethosu_reader_requires_nhwc(const struct pipe_ml_operation *poperations,
          if (offset & 15)
             return true;
       }
+   }
+
+   if (reader->type == PIPE_ML_OPERATION_TYPE_STRIDED_SLICE &&
+       reader->input_tensors[0]->index == tensor->index) {
+      unsigned rank = reader->input_tensors[1]->dims[3];
+      unsigned channel_begin = reader->slice.begin[rank - 1];
+
+      if (channel_begin % 16)
+         return true;
    }
 
    return false;

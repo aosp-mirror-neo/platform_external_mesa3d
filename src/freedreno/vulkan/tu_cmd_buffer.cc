@@ -6274,11 +6274,11 @@ vk2tu_single_stage(struct tu_device *dev,
     * does CP_WAIT_FOR_ME, so we don't include them here.
     *
     * Currently we read the draw predicate using CP_MEM_TO_MEM, which
-    * also implicitly does CP_WAIT_FOR_ME. However CP_DRAW_PRED_SET does *not*
+    * also implicitly does CP_WAIT_FOR_ME. However CP_SET_DRAW_PREDICATE does *not*
     * implicitly do CP_WAIT_FOR_ME, it seems to only wait for counters to
     * complete since it's written for DX11 where you can only predicate on the
     * result of a query object. So if we implement 64-bit comparisons in the
-    * future, or if CP_DRAW_PRED_SET grows the capability to do 32-bit
+    * future, or if CP_SET_DRAW_PREDICATE grows the capability to do 32-bit
     * comparisons, then this will have to be dealt with.
     */
    if (vk_stage == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT ||
@@ -8394,6 +8394,10 @@ tu6_build_depth_plane_z_mode(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
    /* A630/A650 hangs with this combination of states. */
    if (CHIP == A6XX && zmode == A6XX_EARLY_Z_LATE_Z && depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT &&
        fs_kill_fragments)
+      zmode = A6XX_LATE_Z;
+
+   if (CHIP == A6XX && FD_QUIRK(cmd->device->physical_device->info, QCTDD05884411_stencil_toggle) &&
+       zmode == A6XX_EARLY_Z_LATE_Z && depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT && stencil_test_enable)
       zmode = A6XX_LATE_Z;
 
    if ((stencil_test_enable && depth_format == VK_FORMAT_S8_UINT) ||
@@ -10951,18 +10955,18 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
       tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) |
                              CP_COND_REG_EXEC_0_BR);
    }
-   tu_cs_emit_pkt7(cs, CP_DRAW_PRED_SET, 3);
-   tu_cs_emit(cs, CP_DRAW_PRED_SET_0_SRC(PRED_SRC_MEM) |
-                  CP_DRAW_PRED_SET_0_TEST(inv ? EQ_0_PASS : NE_0_PASS));
+   tu_cs_emit_pkt7(cs, CP_SET_DRAW_PREDICATE, 3);
+   tu_cs_emit(cs, CP_SET_DRAW_PREDICATE_0_SRC(PRED_SRC_MEM) |
+                  CP_SET_DRAW_PREDICATE_0_TEST(inv ? EQ_0_PASS : NE_0_PASS));
    tu_cs_emit_qw(cs, global_iova(cmd, predicate));
 
    if (CHIP >= A7XX) {
       tu_cond_exec_end(cs);
       tu_cond_exec_start(cs, CP_COND_REG_EXEC_0_MODE(THREAD_MODE) |
                              CP_COND_REG_EXEC_0_BV);
-      tu_cs_emit_pkt7(cs, CP_DRAW_PRED_SET, 3);
-      tu_cs_emit(cs, CP_DRAW_PRED_SET_0_SRC(PRED_SRC_MEM) |
-                     CP_DRAW_PRED_SET_0_TEST(inv ? EQ_0_PASS : NE_0_PASS));
+      tu_cs_emit_pkt7(cs, CP_SET_DRAW_PREDICATE, 3);
+      tu_cs_emit(cs, CP_SET_DRAW_PREDICATE_0_SRC(PRED_SRC_MEM) |
+                     CP_SET_DRAW_PREDICATE_0_TEST(inv ? EQ_0_PASS : NE_0_PASS));
       tu_cs_emit_qw(cs, global_iova(cmd, bv_predicate));
       tu_cond_exec_end(cs);
    }

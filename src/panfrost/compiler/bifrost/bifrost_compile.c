@@ -1637,6 +1637,7 @@ bi_emit_intrinsic(bi_builder *b, nir_intrinsic_instr *instr)
 
    case nir_intrinsic_store_global:
    case nir_intrinsic_store_global_psiz_pan: {
+      assert(!nir_intrinsic_has_base(instr) || nir_intrinsic_base(instr) == 0);
       bi_instr *I = bi_emit_store(b, instr, BI_SEG_NONE,
                                   va_memory_access_from_nir(instr));
       I->is_psiz_write = instr->intrinsic == nir_intrinsic_store_global_psiz_pan;
@@ -1850,10 +1851,12 @@ bi_emit_intrinsic(bi_builder *b, nir_intrinsic_instr *instr)
       break;
 
    case nir_intrinsic_load_global_cvt_pan:
+      assert(nir_intrinsic_base(instr) == 0);
       bi_emit_load_cvt(b, dst, instr, va_memory_access_from_nir(instr));
       break;
 
    case nir_intrinsic_store_global_cvt_pan:
+      assert(nir_intrinsic_base(instr) == 0);
       bi_emit_store_cvt(b, instr, va_memory_access_from_nir(instr));
       break;
 
@@ -1969,7 +1972,11 @@ bi_emit_intrinsic(bi_builder *b, nir_intrinsic_instr *instr)
          bi_mmul_f32_to(b, dst, a, b_mat, c);
          break;
       case nir_type_float16:
-         bi_mmul_v2f16_to(b, dst, a, b_mat, c);
+         bi_mmul_v2f16_to(b, dst, a, b_mat, c,
+                          nir_intrinsic_submat_a(instr) ? BI_SUB_A_A1
+                                                        : BI_SUB_A_A0,
+                          nir_intrinsic_submat_b(instr) ? BI_SUB_B_B1
+                                                        : BI_SUB_B_B0);
          break;
       case nir_type_int8:
          bi_mmul_v4s8_to(b, dst, a, b_mat, c);
@@ -3381,6 +3388,7 @@ valhall_tex_dimension(enum glsl_sampler_dim dim)
    case GLSL_SAMPLER_DIM_2D:
    case GLSL_SAMPLER_DIM_MS:
    case GLSL_SAMPLER_DIM_EXTERNAL:
+   case GLSL_SAMPLER_DIM_EXTERNAL_2D_Y2Y:
    case GLSL_SAMPLER_DIM_RECT:
    case GLSL_SAMPLER_DIM_SUBPASS:
    case GLSL_SAMPLER_DIM_SUBPASS_MS:
