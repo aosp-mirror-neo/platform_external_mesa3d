@@ -1749,7 +1749,8 @@ find_accel_device()
 
    int n = pipe_loader_accel_probe(NULL, 0);
    devs = (struct pipe_loader_device **)malloc(sizeof(*devs) * n);
-   pipe_loader_accel_probe(devs, n);
+   int found = pipe_loader_accel_probe(devs, n);
+   n = MIN2(n, found);
 
    for (int i = 0; i < n; i++) {
       if (strstr("rocket", devs[i]->driver_name) ||
@@ -1772,7 +1773,8 @@ find_drm_device()
 
    int n = pipe_loader_probe(NULL, 0, false);
    devs = (struct pipe_loader_device **)malloc(sizeof(*devs) * n);
-   pipe_loader_probe(devs, n, false);
+   int found = pipe_loader_probe(devs, n, false);
+   n = MIN2(n, found);
 
    for (int i = 0; i < n; i++) {
       if (strstr("etnaviv", devs[i]->driver_name))
@@ -1792,16 +1794,11 @@ tflite_plugin_create_delegate(char **options_keys,
                               void (*report_error)(const char *))
 {
    struct teflon_delegate *delegate = (struct teflon_delegate *)calloc(1, sizeof(*delegate));
-   struct pipe_loader_device **devs;
 
    delegate->base.flags = kTfLiteDelegateFlagsAllowDynamicTensors | kTfLiteDelegateFlagsRequirePropagatedShapes;
    delegate->base.Prepare = &PrepareDelegate;
    delegate->base.CopyFromBufferHandle = &CopyFromBufferHandle;
    delegate->base.FreeBufferHandle = &FreeBufferHandle;
-
-   int n = pipe_loader_probe(NULL, 0, false);
-   devs = (struct pipe_loader_device **)malloc(sizeof(*devs) * n);
-   pipe_loader_probe(devs, n, false);
 
    delegate->dev = find_accel_device();
    if (delegate->dev == NULL)
@@ -1809,12 +1806,20 @@ tflite_plugin_create_delegate(char **options_keys,
 
    if (delegate->dev == NULL) {
       fprintf(stderr, "Couldn't open kernel device\n");
+      free(delegate);
       return NULL;
    }
 
    teflon_debug("Teflon delegate: loaded %s driver\n", delegate->dev->driver_name);
 
    delegate->screen = pipe_loader_create_screen(delegate->dev, false);
+   if (delegate->screen == NULL) {
+      fprintf(stderr, "Couldn't create screen for %s\n", delegate->dev->driver_name);
+      pipe_loader_release(&delegate->dev, 1);
+      free(delegate);
+      return NULL;
+   }
+
    delegate->ml_dev = delegate->screen->get_ml_device(delegate->screen);
 
    return &delegate->base;

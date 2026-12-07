@@ -103,6 +103,10 @@ radv_sparse_enabled(const struct radv_physical_device *pdev)
    if (instance->queue_disable_flags & RADV_QUEUE_DISABLE_SPARSE)
       return false;
 
+   /* Vulkan requires at least 2 GiB of sparse address space. */
+   if (pdev->info.sparse_va_size < (1ull << 31))
+      return false;
+
    return pdev->info.has_sparse || (instance->experimental_flags & RADV_EXPERIMENTAL_SPARSE);
 }
 
@@ -1440,7 +1444,7 @@ radv_physical_device_get_features(const struct radv_physical_device *pdev, struc
       .descriptorBufferPushDescriptors = true,
 
       /* VK_AMD_shader_early_and_late_fragment_tests */
-      .shaderEarlyAndLateFragmentTests = true,
+      .shaderEarlyAndLateFragmentTestsAMD = true,
 
       /* VK_EXT_image_sliced_view_of_3d */
       .imageSlicedViewOf3D = true,
@@ -1856,7 +1860,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
       .maxMemoryAllocationCount = UINT32_MAX,
       .maxSamplerAllocationCount = 64 * 1024,
       .bufferImageGranularity = 1,
-      .sparseAddressSpaceSize = enable_sparse ? pdev->info.virtual_address_max : 0,
+      .sparseAddressSpaceSize = enable_sparse ? pdev->info.sparse_va_size : 0,
       .maxBoundDescriptorSets = MAX_SETS,
       .maxPerStageDescriptorSamplers = max_descriptor_set_size,
       .maxPerStageDescriptorUniformBuffers = max_descriptor_set_size,
@@ -2208,7 +2212,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
       .maxFragmentShadingRateRasterizationSamples = VK_SAMPLE_COUNT_4_BIT,
       .fragmentShadingRateWithShaderDepthStencilWrites = !pdev->info.has_vrs_ds_export_bug,
       .fragmentShadingRateWithSampleMask = true,
-      .fragmentShadingRateWithShaderSampleMask = false,
+      .fragmentShadingRateWithShaderSampleMask = !pdev->info.compiler_info.has_vrs_ds_export_bug,
       .fragmentShadingRateWithConservativeRasterization = true,
       .fragmentShadingRateWithFragmentShaderInterlock = pdev->info.gfx_level >= GFX11 && radv_has_pops(pdev),
       .fragmentShadingRateWithCustomSampleLocations = true,

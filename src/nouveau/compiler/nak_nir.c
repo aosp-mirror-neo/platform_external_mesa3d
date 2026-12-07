@@ -180,8 +180,7 @@ nak_optimize_nir(nir_shader *nir, const struct nak_compiler *nak)
 
       LOOP_OPT(nir, nir_shrink_vec_array_vars, nir_var_function_temp);
       LOOP_OPT(nir, nir_opt_deref);
-      if (LOOP_OPT(nir, nir_opt_memcpy))
-         LOOP_OPT(nir, nir_split_var_copies);
+      LOOP_OPT(nir, nir_opt_memcpy);
 
       LOOP_OPT(nir, nir_lower_vars_to_ssa);
 
@@ -401,7 +400,6 @@ nak_preprocess_nir(nir_shader *nir, const struct nak_compiler *nak)
 
    OPT(nir, nak_nir_lower_cmat, nak);
 
-   OPT(nir, nir_split_var_copies);
    OPT(nir, nir_split_struct_vars, nir_var_function_temp);
 
    nak_optimize_nir(nir, nak);

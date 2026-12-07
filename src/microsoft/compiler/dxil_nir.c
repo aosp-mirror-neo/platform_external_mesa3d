@@ -518,6 +518,64 @@ dxil_nir_remove_oob_array_accesses(nir_shader *shader)
                                      NULL);
 }
 
+static bool
+clamp_var_array_index(nir_builder *b, nir_instr *instr, void *data)
+{
+   nir_variable_mode modes = *(const nir_variable_mode *)data;
+
+   if (instr->type != nir_instr_type_deref)
+      return false;
+
+   nir_deref_instr *deref = nir_instr_as_deref(instr);
+   if (deref->deref_type != nir_deref_type_array ||
+       deref->arr.in_bounds ||
+       nir_src_is_const(deref->arr.index) ||
+       !nir_deref_mode_is_in_set(deref, modes) ||
+       !nir_deref_instr_get_variable(deref))
+      return false;
+
+   unsigned len = glsl_get_length(nir_deref_instr_parent(deref)->type);
+   if (!len)
+      return false;
+
+   nir_def *idx = deref->arr.index.ssa;
+   b->cursor = nir_before_instr(&deref->instr);
+   nir_def *clamped = nir_umin(b, idx, nir_imm_intN_t(b, len - 1, idx->bit_size));
+   nir_src_rewrite(&deref->arr.index, clamped);
+   deref->arr.in_bounds = true;
+   return true;
+}
+
+/* Clamp dynamic array deref indices to [0, len - 1] so DXIL getelementptr
+ * inbounds on allocas cannot invoke out-of-bounds UB.
+ */
+bool
+dxil_nir_clamp_var_array_indices(nir_shader *shader, nir_variable_mode modes)
+{
+   bool has_vars = false;
+   if (modes & ~nir_var_function_temp) {
+      nir_foreach_variable_with_modes(var, shader, modes & ~nir_var_function_temp) {
+         has_vars = true;
+         break;
+      }
+   }
+   if (!has_vars && (modes & nir_var_function_temp)) {
+      nir_foreach_function_impl(impl, shader) {
+         if (!exec_list_is_empty(&impl->locals)) {
+            has_vars = true;
+            break;
+         }
+      }
+   }
+   if (!has_vars) {
+      nir_shader_preserve_all_metadata(shader);
+      return false;
+   }
+
+   return nir_shader_instructions_pass(shader, clamp_var_array_index,
+                                       nir_metadata_control_flow, &modes);
+}
+
 /*
  * This pass operates only on 32-bit scalars, so this callback instructs
  * nir_lower_mem_access_bit_sizes_options to turn all shared access into
@@ -893,9 +951,9 @@ dxil_nir_split_clip_cull_distance_instr(nir_builder *b,
    /* The deref chain to the clip/cull variables should be simple, just the
     * var and an array with a constant index, otherwise more lowering/optimization
     * might be needed before this pass, e.g. copy prop, lower_io_to_temporaries,
-    * split_var_copies, and/or lower_var_copies. In the case of arrayed I/O like
-    * inputs to the tessellation or geometry stages, there might be a second level
-    * of array index.
+    * and/or lower_var_copies. In the case of arrayed I/O like inputs to the
+    * tessellation or geometry stages, there might be a second level of array
+    * index.
     */
    assert(deref->deref_type == nir_deref_type_var ||
           deref->deref_type == nir_deref_type_array);

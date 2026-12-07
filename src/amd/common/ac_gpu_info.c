@@ -414,6 +414,8 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
 
    out->has_vrs_frag_pos_z_bug =
       info->family == CHIP_NAVI21 || info->family == CHIP_NAVI22 || info->family == CHIP_VANGOGH;
+   out->has_vrs_ds_export_bug =
+      info->family == CHIP_NAVI21 || info->family == CHIP_NAVI22 || info->family == CHIP_VANGOGH;
 
    /* Some GFX10 chips can hang when NGG exports zero vertices and primitives.
     * The workaround is to always export a single degenerate triangle.
@@ -453,6 +455,7 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
    if (compat_mode && info->family == CHIP_REMBRANDT) {
       out->has_ngg_passthru_no_msg = false;
       out->has_vrs_frag_pos_z_bug = true;
+      out->has_vrs_ds_export_bug = true;
    }
 
    out->has_desc_resource_level = (info->gfx_level >= GFX10 && info->gfx_level < GFX11) ||
@@ -570,6 +573,7 @@ ac_fill_memory_info(struct radeon_info *info, const struct drm_amdgpu_info_devic
    info->high_va_offset = device_info->high_va_offset;
    info->high_va_max = device_info->high_va_max;
    info->virtual_address_max = device_info->virtual_address_max;
+   info->sparse_va_size = info->virtual_address_max;
    info->virtual_address_alignment = device_info->virtual_address_alignment;
    /* Set which chips have dedicated VRAM. */
    info->has_dedicated_vram = !(device_info->ids_flags & AMDGPU_IDS_FLAGS_FUSION);
@@ -1875,6 +1879,14 @@ ac_query_gpu_info(int fd, void *dev_p, struct radeon_info *info,
          fprintf(stderr, "amdgpu: amdgpu_query_sw_info(amdgpu_sw_info_address_prt_wa_control_bit) failed.\n");
          return false;
       }
+
+      if (info->address_prt_wa_control_bit == UINT32_MAX) {
+         fprintf(stderr, "amdgpu: failed to get a valid PRT control bit.\n");
+         return false;
+      }
+
+      /* Half of the address space is reserved for the workaround. */
+      info->sparse_va_size -= 1ull << info->address_prt_wa_control_bit;
    }
 
    const char *ib_filename = debug_get_option("AMD_PARSE_IB", NULL);
@@ -2094,6 +2106,7 @@ void ac_print_gpu_info(FILE *f, const struct radeon_info *info, int fd)
    fprintf(f, "    high_va_offset = %" PRIx64 "\n", info->high_va_offset);
    fprintf(f, "    high_va_max = %" PRIx64 "\n", info->high_va_max);
    fprintf(f, "    virtual_address_max = %" PRIx64 "\n", info->virtual_address_max);
+   fprintf(f, "    sparse_va_size = %" PRIx64 "\n", info->sparse_va_size);
    fprintf(f, "    virtual_address_alignment = %" PRIx64 "\n", info->virtual_address_alignment);
    fprintf(f, "    max_tcc_blocks = %i\n", info->max_tcc_blocks);
    fprintf(f, "    tcc_cache_line_size = %u\n", info->tcc_cache_line_size);
@@ -2246,6 +2259,7 @@ void ac_print_gpu_info(FILE *f, const struct radeon_info *info, int fd)
    fprintf(f, "    has_primid_instancing_bug = %i\n", info->compiler_info.has_primid_instancing_bug);
    fprintf(f, "    has_cs_regalloc_hang_bug = %i\n", info->compiler_info.has_cs_regalloc_hang_bug);
    fprintf(f, "    has_smem_with_null_prt_bug = %i\n", info->compiler_info.has_smem_with_null_prt_bug);
+   fprintf(f, "    has_vrs_ds_export_bug = %i\n", info->compiler_info.has_vrs_ds_export_bug);
 
    fprintf(f, "Ring info:\n");
    if (info->gfx_level >= GFX11) {

@@ -4854,6 +4854,16 @@ radv_emit_fsr_state(struct radv_cmd_buffer *cmd_buffer)
     */
    pa_cl_vrs_cntl |= S_028848_HTILE_RATE_COMBINER_MODE(htile_comb_mode);
 
+   if (!api_vrs_disabled && !device->compiler_info.ac->has_vrs_ds_export_bug) {
+      /* EXPOSE_VRS_PIXELS_MASK applies the VRS rate to the SAMPLE COVERAGE mask if enabled */
+      pa_cl_vrs_cntl |= S_028848_EXPOSE_VRS_PIXELS_MASK(1);
+   }
+
+   if (pdev->info.gfx_level >= GFX12) {
+      /* encodes in the way Vulkan expects */
+      pa_cl_vrs_cntl |= S_028848_SAMPLE_COVERAGE_ENCODING(1);
+   }
+
    radeon_begin(cs);
 
    /* Emit per-draw VRS rate which is the first combiner. */
@@ -6845,7 +6855,13 @@ lookup_ps_epilog(struct radv_cmd_buffer *cmd_buffer)
          state.has_stencil_output &&
          (cmd_buffer->state.ignore_ds_state ||
           !(render->ds_att_aspects & VK_IMAGE_ASPECT_STENCIL_BIT && d->vk.ds.stencil.test_enable));
-      state.lower_1bit_sample_mask_to_discard = state.has_sample_mask_output && render->max_samples == 1;
+
+      const bool vrs_may_be_enabled =
+         !ps->info.ps.uses_sample_shading &&
+         (!vk_fragment_shading_rate_is_disabled(&d->vk.fsr) || device->compiler_info.force_vrs_enabled);
+
+      state.lower_1bit_sample_mask_to_discard = (device->compiler_info.ac->has_vrs_ds_export_bug || !vrs_may_be_enabled) &&
+                                                state.has_sample_mask_output && render->max_samples == 1;
 
       if (d->vk.ms.alpha_to_coverage_enable) {
          const bool export_z_stencil_samplemask =
@@ -6863,6 +6879,9 @@ lookup_ps_epilog(struct radv_cmd_buffer *cmd_buffer)
    }
 
    struct radv_ps_epilog_key key = radv_generate_ps_epilog_key(&device->compiler_info, &state);
+
+   /* Use the same wave size as the main shader. */
+   key.wave32 = ps->info.wave_size == 32;
 
    /* Adjust the remapping for alpha-to-coverage without any color attachment and dual-source
     * blending to make sure colors written aren't cleared.
@@ -9202,7 +9221,8 @@ radv_bind_fragment_output_state(struct radv_cmd_buffer *cmd_buffer, const struct
    const bool rbplus_depth_only_enabled =
       radv_can_enable_rbplus_depth_only(cmd_buffer, ps, col_format, custom_blend_mode);
 
-   if ((radv_needs_null_export_workaround(device, ps, custom_blend_mode) && !col_format) || rbplus_depth_only_enabled)
+   if ((radv_needs_null_export_workaround(device, ps, ps_epilog, custom_blend_mode) && !col_format) ||
+       rbplus_depth_only_enabled)
       col_format = V_028714_SPI_SHADER_32_R;
 
    if (cmd_buffer->state.spi_shader_col_format != col_format) {
@@ -9323,7 +9343,8 @@ radv_bind_pre_rast_shader(struct radv_cmd_buffer *cmd_buffer, const struct radv_
 
       if (cmd_buffer->state.shaders[MESA_SHADER_FRAGMENT] &&
           (cmd_buffer->state.shaders[MESA_SHADER_FRAGMENT]->info.ps.selects_frag_coord_xy_dynamically ||
-           cmd_buffer->state.shaders[MESA_SHADER_FRAGMENT]->info.ps.selects_quad_pos_dynamically) &&
+           cmd_buffer->state.shaders[MESA_SHADER_FRAGMENT]->info.ps.selects_quad_pos_dynamically ||
+           cmd_buffer->state.shaders[MESA_SHADER_FRAGMENT]->info.ps.selects_sample_mask_in_dynamically) &&
           (!cmd_buffer->state.last_vgt_shader ||
            /* We just want to know whether the VRS output changes between enabled and disabled. */
            (cmd_buffer->state.last_vgt_shader->info.outinfo.writes_primitive_shading_rate ||
@@ -9559,14 +9580,10 @@ radv_bind_ps_epilog(struct radv_cmd_buffer *cmd_buffer)
 
    cmd_buffer->state.dirty |= RADV_CMD_DIRTY(PS_EPILOG_STATE);
 
-   /* The PS epilog might eliminate these outputs depending on dynamic states. Even if mrtz is fully eliminated,
-    * we still need to update DB_SHADER_CONTROL to disable those outputs.
-    *
-    * These flags only indicate that the PS epilog is responsible for handling mrtz. The flags don't mean that
-    * mrtz is present.
+   /* The PS epilog might eliminate these outputs depending on dynamic states. Even if mrtz is fully
+    * eliminated, we still need to update DB_SHADER_CONTROL to disable those outputs.
     */
-   if (ps_epilog->key.ps.has_depth_output || ps_epilog->key.ps.has_stencil_output ||
-       ps_epilog->key.ps.has_sample_mask_output || ps_epilog->key.ps.alpha_to_coverage_via_mrtz)
+   if (previous_epilog_db_shader_control != ps_epilog->db_shader_control)
       cmd_buffer->state.dirty |= RADV_CMD_DIRTY(DB_SHADER_CONTROL);
 
    /* For epilog PS, PBB gating ORs this epilog's DB_SHADER_CONTROL with the main PS.
@@ -13045,7 +13062,8 @@ radv_emit_ps_state(struct radv_cmd_buffer *cmd_buffer)
    int front_face_select = 0;
    unsigned raster_prim = 0;
 
-   if (ps->info.ps.selects_frag_coord_xy_dynamically || ps->info.ps.selects_quad_pos_dynamically) {
+   if (ps->info.ps.selects_frag_coord_xy_dynamically || ps->info.ps.selects_quad_pos_dynamically ||
+       ps->info.ps.selects_sample_mask_in_dynamically) {
       /* Whether VRS can be other than 1x1. */
       vrs_enabled = cmd_buffer->state.dynamic.vk.fsr.fragment_size.width != 1 ||
                     cmd_buffer->state.dynamic.vk.fsr.fragment_size.height != 1 ||
@@ -13092,7 +13110,8 @@ radv_emit_ps_state(struct radv_cmd_buffer *cmd_buffer)
    }
 
    if (ps->info.ps.selects_sample_mask_in_dynamically) {
-      use_sample_mask_in = cmd_buffer->state.num_rast_samples != 1;
+      use_sample_mask_in =
+         (!pdev->info.has_vrs_ds_export_bug && vrs_enabled) || cmd_buffer->state.num_rast_samples != 1;
       needs_sample_coverage = use_sample_mask_in;
    } else if (ps->info.ps.needs_poly_line_smooth_coverage && !ps->info.ps.reads_sample_mask_in &&
               !ps->info.ps.reads_fully_covered) {
@@ -14011,6 +14030,10 @@ radv_emit_msaa_state(struct radv_cmd_buffer *cmd_buffer)
    db_eqaa = S_028804_HIGH_QUALITY_INTERSECTIONS(1) | S_028804_INCOHERENT_EQAA_READS(pdev->info.gfx_level < GFX12) |
              S_028804_STATIC_ANCHOR_ASSOCIATIONS(1);
 
+   if (!pdev->info.compiler_info.has_vrs_ds_export_bug && pdev->info.gfx_level >= GFX10_3 && pdev->info.gfx_level <= GFX11_7) {
+      pa_sc_aa_config |= S_028BE0_SAMPLE_COVERAGE_ENCODING(1);
+   }
+
    if (pdev->info.gfx_level >= GFX9) {
       if (d->vk.rs.conservative_mode != VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT) {
          const bool uses_inner_coverage = ps && ps->info.ps.reads_fully_covered;
@@ -14345,6 +14368,14 @@ radv_validate_dynamic_states(struct radv_cmd_buffer *cmd_buffer, uint64_t dynami
    if (dynamic_states & RADV_DYNAMIC(FRAGMENT_SHADING_RATE))
       cmd_buffer->state.dirty |= RADV_CMD_DIRTY(FSR_STATE) | RADV_CMD_DIRTY(PS_STATE);
 
+   if (dynamic_states & RADV_DYNAMIC(FRAGMENT_SHADING_RATE)) {
+      cmd_buffer->state.dirty |= RADV_CMD_DIRTY(FSR_STATE) | RADV_CMD_DIRTY(PS_STATE);
+
+      const struct radv_shader *ps = cmd_buffer->state.shaders[MESA_SHADER_FRAGMENT];
+      if (!pdev->info.compiler_info.has_vrs_ds_export_bug && ps && ps->info.ps.has_epilog && ps->info.ps.writes_sample_mask)
+         cmd_buffer->state.dirty |= RADV_CMD_DIRTY(PS_EPILOG_SHADER);
+   }
+
    if (dynamic_states & RADV_DYNAMIC(SAMPLE_LOCATIONS_ENABLE))
       cmd_buffer->state.dirty |= RADV_CMD_DIRTY(RAST_SAMPLES_STATE);
 
@@ -14461,14 +14492,14 @@ radv_emit_all_graphics_states(struct radv_cmd_buffer *cmd_buffer, bool indexed_d
    if (dynamic_states)
       radv_validate_dynamic_states(cmd_buffer, dynamic_states);
 
-   if (pdev->gfx12_hiz_wa == RADV_GFX12_HIZ_WA_FULL_REZ &&
-       (cmd_buffer->state.dirty & RADV_CMD_DIRTY(DB_SHADER_CONTROL)))
-      cmd_buffer->state.dirty |= RADV_CMD_DIRTY(GFX12_HIZ_WA_STATE);
-
    if (cmd_buffer->state.dirty & RADV_CMD_DIRTY(PS_EPILOG_SHADER)) {
       radv_bind_ps_epilog(cmd_buffer);
       cmd_buffer->state.dirty &= ~RADV_CMD_DIRTY(PS_EPILOG_SHADER);
    }
+
+   if (pdev->gfx12_hiz_wa == RADV_GFX12_HIZ_WA_FULL_REZ &&
+       (cmd_buffer->state.dirty & RADV_CMD_DIRTY(DB_SHADER_CONTROL)))
+      cmd_buffer->state.dirty |= RADV_CMD_DIRTY(GFX12_HIZ_WA_STATE);
 
    /* Determine whether GFX9 late scissor workaround should be applied based on:
     * 1. radv_need_late_scissor_emission

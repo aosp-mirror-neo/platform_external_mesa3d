@@ -19,7 +19,7 @@ movi_promotable(const jay_shader *shader, const jay_inst *I)
    return shader->devinfo->ver >= 20 &&
           I->type == JAY_TYPE_U32 &&
           I->src[0].file == GPR &&
-          jay_num_values(I->src[0]) == 1 &&
+          jay_num_regs(I->src[0]) == 2 &&
           !jay_is_uniform(I->src[1]) &&
           I->dst.file == GPR &&
           jay_def_stride(shader, I->dst) == JAY_STRIDE_4 &&
@@ -147,15 +147,16 @@ pass(jay_function *func)
 
             if (I->op == JAY_OPCODE_SEND) {
                if (jay_send_sfid(I) == GEN_SFID_RENDER_CACHE) {
-                  clone->src[0] = jay_imm(jay_as_uint(clone->src[0]) | 0x800);
+                  uint32_t desc_imm = jay_send_desc_imm(clone);
+                  jay_set_send_desc_imm(clone, desc_imm | 0x800);
                } else if (jay_send_sfid(I) == GEN_SFID_RAY_TRACE_ACCELERATOR) {
-                  assert(clone->src[2].file == UGPR);
-                  jay_def global_lo = jay_bare_reg(UGPR, 32, clone->src[2].reg);
+                  assert(clone->src[3].file == UGPR);
+                  jay_def global_lo = jay_bare_reg(UGPR, 32, clone->src[3].reg);
                   signed offset_B = align(BRW_RT_DISPATCH_GLOBALS_SIZE, 64);
 
-                  assert(clone->src[2].reg != clone->dst.reg &&
+                  assert(clone->src[3].reg != clone->dst.reg &&
                          "must not be tied");
-                  assert(clone->src[2].file != clone->src[3].file &&
+                  assert(clone->src[3].file != clone->src[4].file &&
                          "header + payload");
 
                   b.cursor = jay_before_inst(clone);
@@ -183,6 +184,7 @@ pass(jay_function *func)
       b.cursor = jay_after_inst(I);
 
       if (I->op == JAY_OPCODE_MUL_32) {
+         assert(func->shader->devinfo->ver < 35);
          jay_def acc = jay_bare_reg(ACCUM, 32, 0);
 
          jay_inst *mac =
@@ -209,7 +211,8 @@ pass(jay_function *func)
          unsigned nr = VxH ? jay_simd_width_physical(func->shader, I) : 1;
          unsigned addr = VxH ? 0 : 4;
 
-         jay_def a0 = jay_bare_regs(J_ADDRESS, 32, addr, DIV_ROUND_UP(nr, 2));
+         jay_def a0 = jay_bare_regs(J_ADDRESS, 16, addr, nr);
+         assert(jay_num_regs(I->src[1]) == 1);
 
          b.cursor = jay_before_inst(I);
 
@@ -252,10 +255,10 @@ pass(jay_function *func)
 
                I->simd_split += extra;
                I->simd_offs *= pieces;
-               I->src[1] = jay_bare_regs(J_ADDRESS, 32, addr, movi_width / 2);
+               I->src[1] = jay_bare_regs(J_ADDRESS, 16, addr, movi_width);
             }
          } else {
-            unsigned offset_B = jay_reg_offset_B(func->shader, I->src[0]);
+            unsigned offset_B = jay_reg_offset_B(func->shader, I, 0);
 
             jay_inst *add = jay_ADD(&b, JAY_TYPE_U16, a0, I->src[1], offset_B);
             add->uniform = !VxH;

@@ -164,7 +164,14 @@ jay_lower_helpers(jay_shader *shader)
    /* Initialize the helper flag sensibly based on the dispatch mask (sr0.2) */
    jay_def sr0_2 = jay_scalar(J_ARF, jay_flag_bits(entry), GEN_ARF_STATE);
    sr0_2.reg = 2;
-   jay_NOT(&b, jay_flag_type(entry), ctx.helper_flag, sr0_2);
+   jay_def not_src;
+   if (shader->devinfo->ver >= 35) {
+      not_src = jay_alloc_def(&b, UGPR, 32, 1);
+      jay_MOV(&b, not_src, sr0_2);
+   } else {
+      not_src = sr0_2;
+   }
+   jay_NOT(&b, jay_flag_type(entry), ctx.helper_flag, not_src);
 
    jay_foreach_block_rev(entry, block) {
       process_block(&ctx, &b, block);
@@ -202,12 +209,12 @@ pre_ra(jay_function *f)
             jay_builder b = jay_init_builder(f, jay_before_inst(I));
 
             if (jay_is_null(predicate)) {
-               predicate = jay_alloc_def(&b, FLAG, 32, 1);
+               predicate = jay_alloc_def(&b, FLAG, jay_flag_bits(f), 1);
 
-               jay_def helper = jay_alloc_def(&b, UGPR, 32, 1);
-               jay_IS_HELPER(&b, helper);
+               jay_def helper = jay_alloc_def(&b, UGPR, jay_flag_bits(f), 1);
+               jay_IS_HELPER(&b, helper)->type = jay_flag_type(f);
 
-               jay_def ballot = jay_alloc_def(&b, FLAG, 32, 1);
+               jay_def ballot = jay_alloc_def(&b, FLAG, jay_flag_bits(f), 1);
                jay_inst *mov = jay_MOV(&b, jay_null(), 1);
                jay_set_conditional_mod(&b, mov, ballot, GEN_CONDITION_NE);
                mov->zero_inactive = true;

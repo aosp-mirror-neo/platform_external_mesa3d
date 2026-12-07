@@ -800,9 +800,10 @@ radv_shader_combine_cfg_tes_gs(const struct radv_device *device, const struct ra
 }
 
 unsigned
-radv_compute_spi_ps_input(enum amd_gfx_level gfx_level, const struct radv_graphics_state_key *gfx_state,
-                          const struct radv_shader_info *info)
+radv_compute_spi_ps_input(const struct radv_compiler_info *compiler_info,
+                          const struct radv_graphics_state_key *gfx_state, const struct radv_shader_info *info)
 {
+   enum amd_gfx_level gfx_level = compiler_info->ac->gfx_level;
    unsigned spi_ps_input;
 
    spi_ps_input = S_0286CC_PERSP_CENTER_ENA(info->ps.reads_persp_center) |
@@ -828,7 +829,8 @@ radv_compute_spi_ps_input(enum amd_gfx_level gfx_level, const struct radv_graphi
       }
    }
 
-   if (info->ps.reads_sample_id || info->ps.reads_frag_shading_rate || info->ps.reads_layer) {
+   if (info->ps.reads_sample_id || info->ps.reads_frag_shading_rate || info->ps.reads_layer ||
+       (!gfx_state->has_vrs_ds_export_bug && info->ps.reads_fully_covered)) {
       spi_ps_input |= S_0286CC_ANCILLARY_ENA(1);
    }
 
@@ -1841,6 +1843,7 @@ radv_graphics_state_key_init(const struct radv_compiler_info *compiler_info, str
 
    key->vrs_may_be_enabled = compiler_info->ac->gfx_level >= GFX10_3;
    key->adjust_frag_coord_z = compiler_info->ac->has_vrs_frag_pos_z_bug;
+   key->has_vrs_ds_export_bug = compiler_info->ac->has_vrs_ds_export_bug;
 
    /* Assume everything is unknown or dynammic by default. */
    key->vs.has_prolog = true;
@@ -2009,7 +2012,7 @@ radv_graphics_shaders_compile(const struct radv_compiler_info *compiler_info, st
 
       const bool vrs_may_be_enabled =
          gfx_state->vrs_may_be_enabled &&
-         !radv_force_disable_vrs(compiler_info->ac->gfx_level, stages[MESA_SHADER_FRAGMENT].nir, gfx_state);
+         !radv_force_disable_vrs(compiler_info, stages[MESA_SHADER_FRAGMENT].nir, gfx_state);
       const bool max_sample_shading =
          gfx_state->ms.max_sample_shading_enable || stages[MESA_SHADER_FRAGMENT].nir->info.fs.uses_sample_shading;
 
@@ -2072,7 +2075,8 @@ radv_graphics_shaders_compile(const struct radv_compiler_info *compiler_info, st
       } else if (gfx_state->ms.sample_shading_enable) {
          lower_sample_mask_in_options.behavior = ac_nir_lower_samplemask_sample_shading_partial;
          lower_sample_mask_in_options.ps_iter_samples = gfx_state->ms.ps_iter_samples;
-      } else if (!gfx_state->dynamic_rasterization_samples && gfx_state->ms.rasterization_samples == 0) {
+      } else if (!vrs_may_be_enabled && !gfx_state->dynamic_rasterization_samples &&
+                 gfx_state->ms.rasterization_samples == 0) {
          lower_sample_mask_in_options.behavior = ac_nir_lower_samplemask_1sample_no_vrs;
       } else {
          lower_sample_mask_in_options.behavior = ac_nir_lower_samplemask_unknown_states_no_sample_shading;
@@ -2303,7 +2307,7 @@ radv_get_vgt_shader_key(const struct radv_device *device, struct radv_shader **s
 
 bool
 radv_needs_null_export_workaround(const struct radv_device *device, const struct radv_shader *ps,
-                                  unsigned custom_blend_mode)
+                                  const struct radv_shader_part *ps_epilog, unsigned custom_blend_mode)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
    const enum amd_gfx_level gfx_level = pdev->info.gfx_level;
@@ -2334,9 +2338,13 @@ radv_needs_null_export_workaround(const struct radv_device *device, const struct
     * fbfetch Z/S reads via input attachments expect pre-depth values (late-Z) to be returned but
     * Z_ORDER has no effect without any exports.
     */
-   return (gfx_level <= GFX9 || ps->info.ps.can_discard || ps->info.ps.pops || ps->info.ps.uses_fbfetch_output ||
+   const uint32_t z_format = ps_epilog ? ps_epilog->spi_shader_z_format : ps->regs.ps.spi_shader_z_format;
+   const bool can_discard =
+      ps->info.ps.can_discard || (ps_epilog && ps_epilog->key.ps.lower_1bit_sample_mask_to_discard);
+
+   return (gfx_level <= GFX9 || can_discard || ps->info.ps.pops || ps->info.ps.uses_fbfetch_output ||
            (custom_blend_mode == V_028808_CB_DCC_DECOMPRESS_GFX11 && gfx_level >= GFX11)) &&
-          !radv_ps_writes_mrtz(&ps->info);
+          !z_format;
 }
 
 struct radv_shader_part *
@@ -2423,7 +2431,7 @@ radv_create_ps_epilog(struct radv_device *device, const struct radv_ps_epilog_ke
 
    struct radv_shader_info info = {0};
    info.stage = MESA_SHADER_FRAGMENT;
-   info.wave_size = pdev->ps_wave_size;
+   info.wave_size = key->wave32 ? 32 : 64;
    info.workgroup_size = 64;
 
    radv_declare_ps_epilog_args(compiler_info, key, &args);

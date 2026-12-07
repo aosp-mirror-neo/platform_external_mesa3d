@@ -676,7 +676,6 @@ radv_shader_spirv_to_nir(const struct radv_compiler_info *compiler_info, struct 
       /* Split member structs.  We do this before lower_io_to_temporaries so that
        * it doesn't lower system values to temporaries by accident.
        */
-      NIR_PASS(_, nir, nir_split_var_copies);
       NIR_PASS(_, nir, nir_split_per_member_structs);
 
       if (nir->info.stage == MESA_SHADER_FRAGMENT)
@@ -804,8 +803,6 @@ radv_shader_spirv_to_nir(const struct radv_compiler_info *compiler_info, struct 
       NIR_PASS(_, nir, nir_lower_io_vars_to_temporaries, nir_shader_get_entrypoint(nir), nir_var_shader_out);
    }
 
-   NIR_PASS(_, nir, nir_split_var_copies);
-
    NIR_PASS(_, nir, nir_lower_global_vars_to_local);
    NIR_PASS(_, nir, nir_remove_dead_variables, nir_var_function_temp, NULL);
 
@@ -851,10 +848,7 @@ radv_shader_spirv_to_nir(const struct radv_compiler_info *compiler_info, struct 
 
       NIR_PASS(_, nir, nir_opt_scalar_array_vars_to_vec, nir_var_function_temp | nir_var_mem_shared);
 
-      bool memcpy_progress = false;
-      NIR_PASS(memcpy_progress, nir, nir_opt_memcpy);
-      if (memcpy_progress)
-         NIR_PASS(_, nir, nir_split_var_copies);
+      NIR_PASS(_, nir, nir_opt_memcpy);
       NIR_PASS(_, nir, nir_opt_deref);
    }
 
@@ -2858,6 +2852,7 @@ radv_fill_llvm_compiler_options(struct radv_llvm_compiler_options *options,
    options->wgp_mode = should_use_wgp;
    options->dump_shader = can_dump_shader;
    options->dump_preoptir = options->dump_shader && compiler_info->debug.dump_preopt_ir;
+   options->record_asm = keep_shader_info || can_dump_shader;
    options->record_ir = keep_shader_info;
    options->check_ir = compiler_info->debug.check_ir;
 }
@@ -3182,11 +3177,13 @@ radv_postprocess_nir(const struct radv_compiler_info *compiler_info, const struc
    if (compiler_info->key.mitigate_smem_oob)
       NIR_PASS(_, stage->nir, ac_nir_fixup_mem_access_gfx6, &stage->args.ac, 4096, true, true);
 
-   bool opt_intrinsics = false;
+   /* Necessary to clean up code created by radv_nir_opt_tid_function's opt_alu_of_shuffle_lohi_to_xor() */
+   NIR_PASS(_, stage->nir, nir_opt_algebraic_sorts);
+
    if (gfx_level >= GFX11)
-      NIR_PASS(opt_intrinsics, stage->nir, ac_nir_opt_flip_if_for_mem_loads);
-   if (opt_intrinsics) /* optimize inot(inverse_ballot) */
-      NIR_PASS(_, stage->nir, nir_opt_intrinsics);
+      NIR_PASS(_, stage->nir, ac_nir_opt_flip_if_for_mem_loads);
+
+   NIR_PASS(_, stage->nir, nir_opt_intrinsics);
 
    NIR_PASS(_, stage->nir, nir_opt_uub, &(nir_opt_uub_options){0});
 

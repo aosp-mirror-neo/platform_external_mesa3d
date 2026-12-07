@@ -2085,14 +2085,11 @@ nir_build_write_masked_stores(nir_builder *b, nir_deref_instr *vec_deref,
    }
 }
 
-static inline void
-nir_copy_deref_with_access(nir_builder *build, nir_deref_instr *dest,
-                           nir_deref_instr *src,
-                           enum gl_access_qualifier dest_access,
-                           enum gl_access_qualifier src_access)
-{
-   nir_build_copy_deref(build, &dest->def, &src->def, dest_access, src_access);
-}
+void
+nir_copy_deref_with_access(nir_builder *build,
+                           nir_deref_instr *dst, nir_deref_instr *src,
+                           enum gl_access_qualifier dst_access,
+                           enum gl_access_qualifier src_access);
 
 #undef nir_copy_deref
 static inline void

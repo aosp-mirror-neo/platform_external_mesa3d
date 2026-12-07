@@ -2602,8 +2602,8 @@ optimizations.extend([
    (('irhadd@64', a, b), ('isub', ('ior', a, b), ('ishr', ('ixor', a, b), 1)), 'options->lower_hadd64 || (options->lower_int64_options & nir_lower_iadd64) != 0'),
    (('urhadd@64', a, b), ('isub', ('ior', a, b), ('ushr', ('ixor', a, b), 1)), 'options->lower_hadd64 || (options->lower_int64_options & nir_lower_iadd64) != 0'),
 
-   (('imul_32x16', a, b), ('imul', a, ('extract_i16', b, 0)), 'options->lower_mul_32x16'),
-   (('umul_32x16', a, b), ('imul', a, ('extract_u16', b, 0)), 'options->lower_mul_32x16'),
+   (('imul_32x16', a, b), ('imul', a, ('extract_i16', b, 0)), '!options->has_imul_32x16'),
+   (('umul_32x16', a, b), ('imul', a, ('extract_u16', b, 0)), '!options->has_umul_32x16'),
 
    (('uadd_sat@64', a, b), ('bcsel', ('ult', ('iadd', a, b), a), -1, ('iadd', a, b)),
     'options->lower_uadd_sat || (options->lower_int64_options & (nir_lower_iadd64 | nir_lower_uadd_sat64)) != 0'),
@@ -4545,25 +4545,47 @@ reassoc_fma_optimizations = [
 # before any bit_size lowering is done.
 integer_promotion_optimizations = []
 for s in [8, 16]:
-    u2u = 'u2u{}'.format(s)
-    aN = 'a@{}'.format(s)
-    bN = 'b@{}'.format(s)
+    u2u = f'u2u{s}'
+    aN = f'a@{s}'
+    bN = f'b@{s}'
+    cond = f'{s} >= min_bit_size'
 
     for op in ['ineg', 'inot']:
         integer_promotion_optimizations.extend([
-            ((u2u, (op, 'a@32')), (op, (u2u, a))),
+            ((u2u, (op, 'a@32')), (op, (u2u, a)), cond),
         ])
 
     for op in ['iadd', 'imul', 'iand', 'ior', 'ixor']:
         integer_promotion_optimizations.extend([
-            ((u2u, (op, 'a@32', 'b@32')), (op, (u2u, a), (u2u, b))),
+            ((u2u, (op, 'a@32', 'b@32')), (op, (u2u, a), (u2u, b)), cond),
         ])
 
     # idiv and irem are more restrictive because we can't simply trim the inputs arbitrarily.
     for op in ['idiv', 'irem']:
         integer_promotion_optimizations.extend([
-            ((u2u, (op, ('i2i32', aN), ('i2i32', bN))), (op, a, b)),
+            ((u2u, (op, ('i2i32', aN), ('i2i32', bN))), (op, a, b), cond),
         ])
+
+# Bcsel where the condition is a boolean bcsel of the same comparison, but with swapped operands.
+# The equal case doesn't matter when the compare is only used by bcsel with the same operands.
+# so we can transform this to a ? cmp(a, b), invert_cmp(a, b), and ultimately ixor(a, cmp(b, a))
+# Also look through one level of ixor because that's what some games use in shared memory based
+# sorts (e.g. KCD1)
+# This is not part of main nir_opt_algebraic because it makes the algebraic automaton blow up
+# in size :(
+sort_optimizations = []
+for op in ['ilt', 'ige', 'ult', 'uge']:
+    sort_optimizations.extend([
+        (('bcsel', ('bcsel', a, (op, b, c), (op, c, b)), b, c), ('bcsel', ('ixor', a, (op, c, b)), b, c)),
+        (('bcsel', ('bcsel', a, (op, b, c), (op, c, b)), c, b), ('bcsel', ('ixor', a, (op, c, b)), c, b)),
+        (('bcsel', ('ixor', d, ('bcsel', a, (op, b, c), (op, c, b))), b, c), ('bcsel', ('ixor', ('ixor', a, d), (op, c, b)), b, c)),
+        (('bcsel', ('ixor', d, ('bcsel', a, (op, b, c), (op, c, b))), c, b), ('bcsel', ('ixor', ('ixor', a, d), (op, c, b)), c, b)),
+        (('bcsel', ('ine', d, ('bcsel', a, (op, b, c), (op, c, b))), b, c), ('bcsel', ('ixor', ('ixor', a, d), (op, c, b)), b, c)),
+        (('bcsel', ('ine', d, ('bcsel', a, (op, b, c), (op, c, b))), c, b), ('bcsel', ('ixor', ('ixor', a, d), (op, c, b)), c, b)),
+        (('bcsel', ('ieq', d, ('bcsel', a, (op, b, c), (op, c, b))), b, c), ('bcsel', ('ixor', ('ixor', a, d), (op, c, b)), c, b)),
+        (('bcsel', ('ieq', d, ('bcsel', a, (op, b, c), (op, c, b))), c, b), ('bcsel', ('ixor', ('ixor', a, d), (op, c, b)), b, c)),
+    ])
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--out', required=True)
@@ -4607,6 +4629,7 @@ passes.append(nir_algebraic.AlgebraicPass(
 passes.append(nir_algebraic.AlgebraicPass(
     "nir_opt_algebraic_integer_promotion",
     integer_promotion_optimizations,
+    [("unsigned", "min_bit_size")],
     build_tests=build_tests
 ))
 
@@ -4619,6 +4642,12 @@ passes.append(nir_algebraic.AlgebraicPass(
 passes.append(nir_algebraic.AlgebraicPass(
     "nir_opt_reassociate_for_fma",
     reassoc_fma_optimizations,
+    build_tests=build_tests
+))
+
+passes.append(nir_algebraic.AlgebraicPass(
+    "nir_opt_algebraic_sorts",
+    sort_optimizations,
     build_tests=build_tests
 ))
 

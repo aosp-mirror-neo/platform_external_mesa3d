@@ -175,8 +175,10 @@ emit_active_lane_mask(struct nir_to_jay_state *nj)
 {
    /* Note that we don't use mask0 since it needs fixups. Just ballot(true). */
    if (jay_is_null(nj->active_lane_mask)) {
-      nj->active_lane_mask = jay_alloc_def(&nj->bld, FLAG, 32, 1);
+      nj->active_lane_mask =
+         jay_alloc_def(&nj->bld, FLAG, jay_flag_bits(nj->f), 1);
       jay_inst *mov = jay_MOV(&nj->bld, jay_null(), 1);
+      mov->type = jay_flag_type(nj->f);
       jay_set_conditional_mod(&nj->bld, mov, nj->active_lane_mask,
                               GEN_CONDITION_NE);
       mov->zero_inactive = true;
@@ -218,16 +220,35 @@ build_msg_header(struct nir_to_jay_state *nj, jay_def *desired)
 static jay_def
 emit_active_lane(struct nir_to_jay_state *nj)
 {
-   /* For this instruction to execute, some lane must be active. Therefore there
-    * is a 1 in the lower [dispatch width] bits of the lane mask, so we may
-    * equivalently use fbl.u32 instead of fbl.u[dispatch width].
-    */
    if (jay_is_null(nj->active_lane)) {
       nj->active_lane = jay_alloc_def(&nj->bld, UGPR, 32, 1);
-      jay_FBL(&nj->bld, nj->active_lane, emit_active_lane_mask(nj));
+      jay_def mask = emit_active_lane_mask(nj);
+
+      /* For this instruction to execute, some lane must be active. Therefore
+       * there is a 1 in the lower [dispatch width] bits of the lane mask, so we
+       * may equivalently use fbl.u32 instead of fbl.u[dispatch width], filling
+       * the upper 16-bits with garbage.
+       */
+      if (mask.size == JAY_SIZE_16) {
+         mask = jay_collect_two(&nj->bld, mask, jay_null());
+      }
+
+      jay_FBL(&nj->bld, nj->active_lane, mask);
    }
 
    return nj->active_lane;
+}
+
+static jay_def
+jay_u2u16(jay_builder *b, jay_def x)
+{
+   if (x.size == JAY_SIZE_32) {
+      jay_def half = jay_alloc_def(b, x.file, 16, 2);
+      jay_UNPACK(b, half, x);
+      return jay_extract(half, 0);
+   } else {
+      return x;
+   }
 }
 
 static jay_def
@@ -240,11 +261,18 @@ emit_uniformize(struct nir_to_jay_state *nj, jay_def x)
    }
 
    if (jay_is_null(nj->active_lane_x4)) {
-      nj->active_lane_x4 = jay_SHL_u32(b, emit_active_lane(nj), 2);
+      nj->active_lane_x4 = jay_alloc_def(b, UGPR, 16, 1);
+
+      /* Needing to unpack the 32-bit lane down to 16-bit is a little awkward...
+       * TODO: would we want lane IDs to be 16-bit everywhere?
+       */
+      jay_SHL(b, JAY_TYPE_U16, nj->active_lane_x4,
+              jay_u2u16(b, emit_active_lane(nj)), 2);
    }
 
-   jay_def dst = jay_alloc_def(b, UGPR, 32, 1);
-   jay_SHUFFLE(b, JAY_TYPE_U32, dst, x, nj->active_lane_x4);
+   unsigned bitsize = jay_size_to_bits(x.size);
+   jay_def dst = jay_alloc_def(b, UGPR, bitsize, 1);
+   jay_SHUFFLE(b, JAY_TYPE_U | bitsize, dst, x, nj->active_lane_x4);
    return dst;
 }
 
@@ -317,10 +345,20 @@ jay_type_for_glsl_base_type(enum glsl_base_type t)
 static inline jay_def
 nj_def(jay_builder *b, nir_def *def)
 {
-   unsigned bits = def->num_components * MAX2(def->bit_size, 32);
-   unsigned words = DIV_ROUND_UP(bits, 32);
+   if (def->bit_size == 1) {
+      assert(def->num_components == 1 && "no bool vectors");
+      return jay_contiguous_def(jay_file_for_def(def),
+                                jay_type_size_bits(jay_flag_type(b->func)),
+                                def->index, 1);
+   } else if (def->bit_size <= 16) {
+      return jay_contiguous_def(jay_file_for_def(def), 16, def->index,
+                                def->num_components);
+   } else {
+      unsigned bits = def->num_components * MAX2(def->bit_size, 32);
+      unsigned words = DIV_ROUND_UP(bits, 32);
 
-   return jay_contiguous_def(jay_file_for_def(def), 32, def->index, words);
+      return jay_contiguous_def(jay_file_for_def(def), 32, def->index, words);
+   }
 }
 
 static inline jay_def
@@ -336,16 +374,16 @@ lower_bf(jay_builder *b, jay_inst *I)
     * SIMD1 bfloat ops. See BSpec 74213.
     */
    if (I->dst.file == UGPR) {
-      assert(jay_num_values(I->dst) && "we do not vectorize bf");
-      unsigned factor = jay_type_size_bits(I->type) / 16;
-      jay_def tmp = jay_alloc_def(b, UGPR, 32, 4 * factor);
-      jay_MOV(b, I->dst, jay_extract(tmp, 0));
+      assert(jay_num_values(I->dst) == 1 && "we do not vectorize bf");
+      unsigned bitsize = jay_type_size_bits(I->type);
+      jay_def tmp = jay_alloc_def(b, UGPR, bitsize, 8);
+      jay_MOV(b, I->dst, jay_extract(tmp, 0))->type = JAY_TYPE_U | bitsize;
       I->dst = tmp;
 
       jay_foreach_src(I, s) {
          if (I->src[s].file == UGPR && jay_src_type(I, s) == JAY_TYPE_BF16) {
-            uint32_t indices[4] = { jay_channel(I->src[s], 0), 0 };
-            jay_replace_src(&I->src[s], jay_collect(b, UGPR, 32, indices, 4));
+            uint32_t indices[8] = { jay_channel(I->src[s], 0), 0 };
+            jay_replace_src(&I->src[s], jay_collect(b, UGPR, 16, indices, 8));
          }
       }
    }
@@ -461,7 +499,6 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
       UNOP(inot, NOT)
 
       UNOP_UNTYPED(mov, copy)
-      UNOP_UNTYPED(unpack_32_2x16_split_x, MOV)
       UNOP_UNTYPED(bitfield_reverse, BFREV)
       UNOP_UNTYPED(bit_count, CBIT)
       UNOP_UNTYPED(uclz, LZD)
@@ -504,7 +541,15 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
 
    case nir_op_imul:
       if (jay_type_size_bits(type) == 32) {
-         jay_MUL_32(b, type, dst, src[0], src[1], false);
+         if (nj->devinfo->ver < 35) {
+            jay_MUL_32(b, type, dst, src[0], src[1], false);
+         } else {
+            unsigned half_mullh_dst =
+               dst.file == UGPR ? jay_ugpr_per_grf(b->shader) : 1;
+            jay_def low_high = jay_alloc_def(b, dst.file, 32, 2 * half_mullh_dst);
+            jay_MULLH(b, type, low_high, src[0], src[1]);
+            jay_MOV(b, dst, jay_extract(low_high, 0));
+         }
       } else {
          jay_MUL(b, type, dst, src[0], src[1]);
       }
@@ -513,7 +558,15 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
 
    case nir_op_imul_high:
    case nir_op_umul_high:
-      jay_MUL_32(b, type, dst, src[0], src[1], true);
+      if (nj->devinfo->ver < 35) {
+         jay_MUL_32(b, type, dst, src[0], src[1], true);
+      } else {
+         unsigned half_mullh_dst =
+            dst.file == UGPR ? jay_ugpr_per_grf(b->shader) : 1;
+         jay_def low_high = jay_alloc_def(b, dst.file, 32, 2 * half_mullh_dst);
+         jay_MULLH(b, type, low_high, src[0], src[1]);
+         jay_MOV(b, dst, jay_extract(low_high, half_mullh_dst));
+      }
       break;
 
    case nir_op_bfm:
@@ -524,8 +577,8 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
       if (dst.file == UFLAG) {
          jay_MOV(b, dst, src[0])->type = jay_flag_type(b->func);
       } else {
-         jay_inst *I =
-            jay_CMP(b, JAY_TYPE_U32, GEN_CONDITION_NE, dst, src[0], 0);
+         enum jay_type T = jay_type(JAY_TYPE_U, alu->src[0].src.ssa->bit_size);
+         jay_inst *I = jay_CMP(b, T, GEN_CONDITION_NE, dst, src[0], 0);
          optimize_ballot(nj, I, &alu->def);
       }
       break;
@@ -553,7 +606,13 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
          /* Downconversion. Upper bits garbage convention makes this a no-op.
           * The extract handles 64->32 narrowing conversions.
           */
-         jay_MOV(b, dst, jay_extract(src[0], 0));
+         jay_def x = jay_extract(src[0], 0);
+         if (dst.size == JAY_SIZE_16) {
+            x = jay_u2u16(b, x);
+         }
+
+         jay_MOV(b, dst, x)->type =
+            jay_type(JAY_TYPE_U, jay_size_to_bits(dst.size));
          break;
       }
 
@@ -631,6 +690,15 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
 
    case nir_op_fabs:
    case nir_op_iabs:
+      /* Like ineg, keep 8-bit off the destination. abs reads the sign bit, so
+       * sign-extend in the same instruction instead of only retyping.
+       */
+      if (type == JAY_TYPE_S8) {
+         jay_CVT(b, JAY_TYPE_S16, dst, jay_abs(src[0]), JAY_TYPE_S8, JAY_ROUND,
+                 0);
+         break;
+      }
+
       jay_MODIFIER(b, type, dst, jay_abs(src[0]));
       break;
 
@@ -665,28 +733,12 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
    case nir_op_unpack_64_2x32_split_y:
       jay_MOV(b, dst, jay_extract(src[0], 1));
       break;
-   case nir_op_unpack_32_2x16_split_y:
-      jay_CVT(b, JAY_TYPE_U32, dst, src[0], JAY_TYPE_U16, JAY_ROUND, 1);
+   case nir_op_unpack_32_2x16:
+      jay_UNPACK(b, dst, jay_extract(src[0], 0));
       break;
-
-   case nir_op_pack_32_4x8_split: {
-      /* TODO: Optimize */
-      jay_def r = jay_BFI2_u32(b, 0x0000ff00, src[1], src[0]);
-      r = jay_BFI2_u32(b, 0x00ff0000, src[2], r);
-      jay_BFI2(b, dst, 0xff000000, src[3], r);
-      break;
-   }
 
    case nir_op_pack_32_2x16_split:
-      if (nir_src_is_const(alu->src[0].src) &&
-          nir_alu_src_as_uint(alu->src[0]) == 0) {
-
-         /* pack_32_2x16_split(0, x) is just a shift. This saves a constant. */
-         jay_SHL(b, JAY_TYPE_U32, dst, src[1], 16);
-      } else {
-         /* TODO: Optimize */
-         jay_BFI2(b, dst, 0xffff0000, src[1], src[0]);
-      }
+      jay_PACK(b, dst, src[0], src[1]);
       break;
 
    case nir_op_pack_64_2x32_split:
@@ -768,23 +820,23 @@ jay_emit_alu(struct nir_to_jay_state *nj, nir_alu_instr *alu)
       break;
 
    case nir_op_extract_u8:
-      jay_CVT(b, JAY_TYPE_U32, dst, src[0], JAY_TYPE_U8, JAY_ROUND,
-              nir_alu_src_as_uint(alu->src[1]));
+      jay_CVT(b, JAY_TYPE_U | alu->def.bit_size, dst, src[0], JAY_TYPE_U8,
+              JAY_ROUND, nir_alu_src_as_uint(alu->src[1]));
       break;
 
    case nir_op_extract_i8:
-      jay_CVT(b, JAY_TYPE_S32, dst, src[0], JAY_TYPE_S8, JAY_ROUND,
-              nir_alu_src_as_uint(alu->src[1]));
+      jay_CVT(b, JAY_TYPE_S | alu->def.bit_size, dst, src[0], JAY_TYPE_S8,
+              JAY_ROUND, nir_alu_src_as_uint(alu->src[1]));
       break;
 
    case nir_op_extract_u16:
-      jay_CVT(b, JAY_TYPE_U32, dst, src[0], JAY_TYPE_U16, JAY_ROUND,
-              nir_alu_src_as_uint(alu->src[1]));
+      jay_CVT(b, JAY_TYPE_U | alu->def.bit_size, dst, src[0], JAY_TYPE_U16,
+              JAY_ROUND, nir_alu_src_as_uint(alu->src[1]));
       break;
 
    case nir_op_extract_i16:
-      jay_CVT(b, JAY_TYPE_S32, dst, src[0], JAY_TYPE_S16, JAY_ROUND,
-              nir_alu_src_as_uint(alu->src[1]));
+      jay_CVT(b, JAY_TYPE_S | alu->def.bit_size, dst, src[0], JAY_TYPE_S16,
+              JAY_ROUND, nir_alu_src_as_uint(alu->src[1]));
       break;
 
    default:
@@ -815,7 +867,7 @@ jay_emit_load_const(struct nir_to_jay_state *nj, nir_load_const_instr *lc)
       jay_MOV(b, jay_extract(dst, 1), (uint32_t) (lc->value[0].u64 >> 32));
    } else if (lc->def.bit_size == 64 && lc->value[0].u64 >> 32) {
       jay_MOV_IMM64(b, dst, lc->value[0].u64);
-   } else if (lc->def.bit_size == 16) {
+   } else if (lc->def.bit_size == 8 || lc->def.bit_size == 16) {
       jay_MOV(b, dst, lc->value[0].u32)->type = JAY_TYPE_U16;
    } else {
       jay_MOV(b, dst, lc->value[0].u32);
@@ -875,26 +927,22 @@ translate_flush_type(nir_memory_semantics semantics)
    }
 }
 
-struct jay_barrier_params {
-   mesa_scope execution_scope;
-   mesa_scope memory_scope;
-   nir_memory_semantics memory_semantics;
-   nir_variable_mode memory_modes;
-};
-
 static void
 emit_lsc_fence(struct nir_to_jay_state *nj,
                enum gen_sfid sfid,
-               const struct jay_barrier_params *params)
+               nir_intrinsic_instr *intrin)
 {
-   enum lsc_fence_scope scope = params->memory_scope >= SCOPE_QUEUE_FAMILY ?
-                                   LSC_FENCE_TILE :
-                                   LSC_FENCE_THREADGROUP;
-   enum lsc_flush_type flushtype =
-      sfid == GEN_SFID_SLM ? LSC_FLUSH_TYPE_NONE :
-                             translate_flush_type(params->memory_semantics);
+   nir_memory_semantics semantics = nir_intrinsic_memory_semantics(intrin);
+   mesa_scope scope = nir_intrinsic_memory_scope(intrin);
 
-   if (params->memory_scope >= SCOPE_WORKGROUP &&
+   enum lsc_fence_scope fence_scope = scope >= SCOPE_QUEUE_FAMILY ?
+                                        LSC_FENCE_TILE :
+                                        LSC_FENCE_THREADGROUP;
+   enum lsc_flush_type flush_type =
+      sfid == GEN_SFID_SLM ? LSC_FLUSH_TYPE_NONE :
+                             translate_flush_type(semantics);
+
+   if (scope >= SCOPE_WORKGROUP &&
        sfid == GEN_SFID_TGM &&
        nj->devinfo->ver >= 20) {
       /* On Xe2 and Xe3 we need the eviction of dirty lines and/or invalidation
@@ -904,11 +952,11 @@ emit_lsc_fence(struct nir_to_jay_state *nj,
        * flush_type to the appropriate value, we also need to upgrade the scope
        * to at least TILE for the flush to actually take effect.
        */
-      scope = LSC_FENCE_TILE;
+      fence_scope = LSC_FENCE_TILE;
    }
 
-   if (!(params->memory_semantics & NIR_MEMORY_RELEASE) &&
-       scope == LSC_FENCE_THREADGROUP) {
+   if (!(semantics & NIR_MEMORY_RELEASE) &&
+       fence_scope == LSC_FENCE_THREADGROUP) {
       /* Acquire fences with threadgroup scope or below are NOP in this case,
        * the release fences in any associated release sequences and schedule
        * barrier we emit before acquire fences should already give us all the
@@ -925,7 +973,8 @@ emit_lsc_fence(struct nir_to_jay_state *nj,
    bool legacy = nj->s->devinfo->ver < 20 && sfid == GEN_SFID_URB;
    uint32_t desc =
       legacy ? brw_urb_fence_desc(nj->s->devinfo) :
-               lsc_fence_msg_desc(nj->s->devinfo, scope, flushtype, false);
+               lsc_fence_msg_desc(nj->s->devinfo, fence_scope, flush_type,
+                                  false);
 
    jay_SEND(&nj->bld, .sfid = sfid, .msg_desc = desc, .srcs = &nj->payload.u0,
             .header = legacy ? nj->payload.u0 : jay_null(),
@@ -935,34 +984,37 @@ emit_lsc_fence(struct nir_to_jay_state *nj,
 
 static void
 jay_emit_memory_barrier(struct nir_to_jay_state *nj,
-                        const struct jay_barrier_params *params)
+                        nir_intrinsic_instr *intrin)
 {
-   if (params->memory_semantics & NIR_MEMORY_ACQUIRE) {
+   nir_memory_semantics semantics = nir_intrinsic_memory_semantics(intrin);
+   nir_variable_mode modes = nir_intrinsic_memory_modes(intrin);
+
+   if (semantics & NIR_MEMORY_ACQUIRE) {
       /* Ensures that prior atomics (including atomic reads) across all shared
        * functions are sequenced before a barrier with acquire semantics.
        */
       jay_SCHEDULE_BARRIER(&nj->bld);
    }
 
-   if (params->memory_modes & nir_var_image) {
-      emit_lsc_fence(nj, GEN_SFID_TGM, params);
+   if (modes & nir_var_image) {
+      emit_lsc_fence(nj, GEN_SFID_TGM, intrin);
       assert(!nj->nir->info.use_lowered_image_to_global && "fix common code");
    }
 
-   if (params->memory_modes & (nir_var_mem_ssbo | nir_var_mem_global)) {
-      emit_lsc_fence(nj, GEN_SFID_UGM, params);
+   if (modes & (nir_var_mem_ssbo | nir_var_mem_global)) {
+      emit_lsc_fence(nj, GEN_SFID_UGM, intrin);
    }
 
-   if (params->memory_modes & (nir_var_shader_out | nir_var_mem_task_payload)) {
-      emit_lsc_fence(nj, GEN_SFID_URB, params);
+   if (modes & (nir_var_shader_out | nir_var_mem_task_payload)) {
+      emit_lsc_fence(nj, GEN_SFID_URB, intrin);
    }
 
-   if ((params->memory_modes & nir_var_mem_shared) &&
+   if ((modes & nir_var_mem_shared) &&
        !jay_workgroup_is_one_subgroup(&nj->bld, nj->nir)) {
-      emit_lsc_fence(nj, GEN_SFID_SLM, params);
+      emit_lsc_fence(nj, GEN_SFID_SLM, intrin);
    }
 
-   if (params->memory_semantics & NIR_MEMORY_RELEASE) {
+   if (semantics & NIR_MEMORY_RELEASE) {
       /* Ensure that control barriers and subsequent atomics (including atomic
        * writes) across all shared functions are sequenced after a barrier with
        * release semantics.
@@ -1010,14 +1062,13 @@ jay_emit_signal_barrier(jay_builder *b, struct nir_to_jay_state *nj)
 }
 
 static void
-jay_emit_barrier_s(struct nir_to_jay_state *nj,
-                   const struct jay_barrier_params *params)
+jay_emit_barrier(struct nir_to_jay_state *nj, nir_intrinsic_instr *intrin)
 {
-   if (params->memory_scope != SCOPE_NONE) {
-      jay_emit_memory_barrier(nj, params);
+   if (nir_intrinsic_memory_scope(intrin) != SCOPE_NONE) {
+      jay_emit_memory_barrier(nj, intrin);
    }
 
-   if (params->execution_scope == SCOPE_WORKGROUP &&
+   if (nir_intrinsic_execution_scope(intrin) == SCOPE_WORKGROUP &&
        ((mesa_shader_stage_uses_workgroup(nj->s->stage) &&
          !jay_workgroup_is_one_subgroup(&nj->bld, nj->nir)) ||
         (nj->s->stage == MESA_SHADER_TESS_CTRL &&
@@ -1025,9 +1076,6 @@ jay_emit_barrier_s(struct nir_to_jay_state *nj,
       jay_emit_signal_barrier(&nj->bld, nj);
    }
 }
-
-#define jay_emit_barrier(nj, ...)                                              \
-   jay_emit_barrier_s((nj), &(struct jay_barrier_params){ 0, __VA_ARGS__ });
 
 static void
 jay_emit_derivative(jay_builder *b,
@@ -1576,8 +1624,34 @@ jay_emit_mem_access_lsc(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
    /* Without transpose we write at GRF granularity. Pad out. */
    if (dst.file == UGPR && !transpose) {
       unsigned nr = jay_num_values(dst);
-      unsigned stride = jay_ugpr_per_grf(b->shader);
-      tmp = jay_alloc_def(b, UGPR, 32, ((nr - 1) * stride) + 1);
+      unsigned size = ndata->bit_size <= 16 ? 16 : 32;
+      unsigned stride = jay_ugpr_per_grf(b->shader) * (size == 16 ? 2 : 1);
+      tmp = jay_alloc_def(b, UGPR, size,
+                          ((nr - 1) * stride) + (size == 16 ? 2 : 1));
+   } else if (ndata->bit_size <= 16 && jay_num_values(dst) > 0) {
+      /* We currently use d8u32/d16u32 padding, could revisit later though */
+      tmp = jay_alloc_def(b, dst.file, 16, 2 * jay_num_values(dst));
+   }
+
+   /* Likewise, pad out d8u32/d16u32 for 8-bit/16-bit stores. We should
+    * definitely revisit this later, though, this is really silly. Only GPR
+    * needs this, UGPR is padded via jay_src_as_strided.
+    *
+    * TODO: what if data is a scalar?
+    */
+   if (data.size == JAY_SIZE_16 &&
+       jay_num_values(data) > 0 &&
+       data.file == GPR) {
+
+      jay_def srcs[32];
+      unsigned n = 0;
+      jay_foreach_comp(data, c) {
+         assert(n + 2 <= ARRAY_SIZE(srcs));
+         srcs[n++] = jay_extract(data, c);
+         srcs[n++] = jay_null();
+      }
+
+      data = jay_collect_vectors(b, srcs, n);
    }
 
    jay_def srcs[] = { offset, data };
@@ -1661,9 +1735,15 @@ jay_emit_mem_access_lsc(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
    if (has_dest && !jay_defs_equivalent(tmp, dst)) {
       unsigned src_stride = transpose ? 1 : jay_ugpr_per_grf(b->shader);
 
+      /* Undo the d8u32/d16u32 padding */
+      if (dst.size == JAY_SIZE_16) {
+         src_stride *= 2;
+      }
+
       jay_foreach_comp(dst, i) {
          unsigned c = ((i / dst_stride) * src_stride) + (i % dst_stride);
-         jay_MOV(b, jay_extract(dst, i), jay_extract(tmp, c));
+         jay_MOV(b, jay_extract(dst, i), jay_extract(tmp, c))->type =
+            JAY_TYPE_U | jay_size_to_bits(dst.size);
       }
    }
 }
@@ -2011,14 +2091,6 @@ build_rt_header_and_srcs(struct nir_to_jay_state *nj,
    uint32_t len = 0;
    bool synchronous = false;
 
-   /* Make sure all the previous RT structure writes are visible to the RT
-    * fixed function within the DSS, as well as stack pointers to resume
-    * shaders.
-    */
-   jay_emit_barrier(nj, .memory_scope = SCOPE_WORKGROUP,
-                    .memory_semantics = NIR_MEMORY_RELEASE,
-                    .memory_modes = nir_var_mem_global);
-
    /*
     * TODO: Look into efficient RA implications for moving all zeros
     */
@@ -2288,15 +2360,17 @@ load_push_data(struct nir_to_jay_state *nj,
             jay_MOV(b, jay_extract(dst, c), push_data[(offs / 4) + c]);
          }
       } else {
+         /* TODO: This could be optimized */
          jay_foreach_comp(dst, c) {
             unsigned comp_offs = offs + c * sz;
-            if (util_is_aligned(comp_offs, 4)) {
-               jay_MOV(b, jay_extract(dst, c), push_data[comp_offs / 4]);
+            jay_def unpack = jay_alloc_def(b, UGPR, 16, 2);
+            jay_UNPACK(b, unpack, push_data[comp_offs / 4]);
+            jay_def half = jay_extract(unpack, (comp_offs % 4) / 2);
+
+            if (util_is_aligned(comp_offs, 2)) {
+               jay_MOV(b, jay_extract(dst, c), half)->type = JAY_TYPE_U16;
             } else {
-               jay_CVT(b, JAY_TYPE_U32, jay_extract(dst, c),
-                       push_data[comp_offs / 4],
-                       JAY_TYPE_U | intr->def.bit_size, JAY_ROUND,
-                       (comp_offs % 4) / sz);
+               jay_SHR(b, JAY_TYPE_U16, jay_extract(dst, c), half, 8);
             }
          }
       }
@@ -2317,13 +2391,15 @@ load_push_data(struct nir_to_jay_state *nj,
             /* Byte VxH reads are unsupported.  The payload is word-aligned,
              * so read the containing word and extract the requested byte.
              */
-            jay_def aligned = jay_AND_u32(b, addr, ~1u);
+            jay_def aligned = jay_alloc_def(b, addr.file, 16, 1);
+            jay_AND(b, JAY_TYPE_U16, aligned, addr, ~1u);
             jay_def word = jay_SHUFFLE_u16(b, push_data, aligned);
             jay_SHR(b, JAY_TYPE_U16, jay_extract(dst, c), word,
                     jay_SHL_u32(b, jay_AND_u32(b, addr, 1), 3));
          } else {
-            jay_SHUFFLE(b, JAY_TYPE_U | intr->def.bit_size,
-                        jay_extract(dst, c), push_data, addr);
+            /* TODO: Optimize */
+            jay_SHUFFLE(b, JAY_TYPE_U | intr->def.bit_size, jay_extract(dst, c),
+                        push_data, jay_u2u16(b, addr));
          }
       }
    }
@@ -2470,28 +2546,15 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
    }
 
    case nir_intrinsic_barrier:
-      jay_emit_barrier(nj,
-                       .execution_scope = nir_intrinsic_execution_scope(intr),
-                       .memory_scope = nir_intrinsic_memory_scope(intr),
-                       .memory_semantics = nir_intrinsic_memory_semantics(intr),
-                       .memory_modes = nir_intrinsic_memory_modes(intr));
+      jay_emit_barrier(nj, intr);
       break;
 
    case nir_intrinsic_begin_invocation_interlock:
       jay_CHECK_TDR(b);
-      jay_emit_barrier(nj, .memory_scope = SCOPE_WORKGROUP,
-                       .memory_semantics = NIR_MEMORY_ACQUIRE,
-                       .memory_modes = nir_var_mem_global |
-                                       nir_var_mem_ssbo |
-                                       nir_var_image);
       break;
 
    case nir_intrinsic_end_invocation_interlock:
-      jay_emit_barrier(nj, .memory_scope = SCOPE_WORKGROUP,
-                       .memory_semantics = NIR_MEMORY_RELEASE,
-                       .memory_modes = nir_var_mem_global |
-                                       nir_var_mem_ssbo |
-                                       nir_var_image);
+      /* Handled implicitly at EOT */
       break;
 
    case nir_intrinsic_load_reloc_const_intel:
@@ -2570,7 +2633,8 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
 
    case nir_intrinsic_read_first_invocation:
    case nir_intrinsic_as_uniform:
-      jay_MOV(b, dst, emit_uniformize(nj, nj_src(b, intr->src[0])));
+      jay_MOV(b, dst, emit_uniformize(nj, nj_src(b, intr->src[0])))->type =
+         JAY_TYPE_U | intr->def.bit_size;
       break;
 
    case nir_intrinsic_ballot: {
@@ -2578,19 +2642,21 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
       assert(intr->def.bit_size == jay_type_size_bits(jay_flag_type(b->func)));
 
       if (nir_src_is_const(intr->src[0]) && nir_src_as_bool(intr->src[0])) {
-         jay_MOV(b, dst, emit_active_lane_mask(nj));
+         jay_MOV(b, dst, emit_active_lane_mask(nj))->type =
+            jay_flag_type(b->func);
       } else if (BITSET_TEST(nj->zero_inactive, jay_index(val)) &&
                  nir_def_block(intr->src[0].ssa) == intr->instr.block) {
-         jay_MOV(b, dst, val);
+         jay_MOV(b, dst, val)->type = jay_flag_type(b->func);
       } else {
-         jay_AND(b, JAY_TYPE_U32, dst, val, emit_active_lane_mask(nj));
+         jay_AND(b, jay_flag_type(b->func), dst, val,
+                 emit_active_lane_mask(nj));
       }
       break;
    }
 
    case nir_intrinsic_ballot_relaxed:
       assert(intr->def.bit_size == jay_flag_bits(b->func));
-      jay_MOV(b, dst, nj_src(b, intr->src[0]));
+      jay_MOV(b, dst, nj_src(b, intr->src[0]))->type = jay_flag_type(b->func);
       break;
 
    /* We prefer to inverse_ballot by copying a UGPR to the flag. If we have a
@@ -2745,7 +2811,8 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
             addr = jay_SHL_u32(b, addr, 2u);
          }
 
-         jay_SHUFFLE(b, JAY_TYPE_U32, dst, icp_handles, addr);
+         /* TODO: Lift this to NIR so we can optimize more */
+         jay_SHUFFLE(b, JAY_TYPE_U32, dst, icp_handles, jay_u2u16(b, addr));
       }
       break;
    }
@@ -2816,10 +2883,13 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
     * on gfx20+ and in R1.0/R2.0 on gfx8+.
     */
    case nir_intrinsic_load_sample_id: {
-      jay_def x = jay_alloc_def(b, GPR, 32, 1);
+      jay_def x = jay_alloc_def(b, GPR, 16, 1);
+      jay_def y = jay_alloc_def(b, GPR, 16, 1);
+
       jay_EXTRACT_BYTE_PER_8LANES(b, x, jay_extract(nj->payload.u0, 8),
                                   payload_u1(nj, 8, 1));
-      jay_AND_U32_U16(b, dst, jay_SHR_ODD_SUBSPANS_BY_4_u16(b, x), 0xF);
+      jay_SHR_ODD_SUBSPANS_BY_4(b, y, x);
+      jay_AND_U32_U16(b, dst, y, 0xF);
       break;
    }
 
@@ -2853,9 +2923,11 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
             start = MIN2(start, jay_base_index(fs->deltas[0]));
             end_excl = jay_base_index(last) + jay_num_values(last);
          }
+
+         /* TODO: Lift to NIR */
          jay_SHUFFLE(b, JAY_TYPE_U32, dst,
                      jay_contiguous_def(UGPR, 32, start, end_excl - start),
-                     nj_src(b, intr->src[0]));
+                     jay_u2u16(b, nj_src(b, intr->src[0])));
       } else {
          UNREACHABLE("TODO: attribute payload data");
       }
@@ -2962,16 +3034,18 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
 
    case nir_intrinsic_shuffle_intel: {
       jay_def data = nj_src(b, intr->src[0]);
+      enum jay_type T = JAY_TYPE_U | intr->def.bit_size;
 
       if (jay_is_uniform(data)) {
          /* Trivial case */
          jay_MOV(b, dst, data);
       } else if (nir_src_is_const(intr->src[1])) {
          /* Broadcast takes a lane index, with only 32-bit registers */
-         jay_BROADCAST_IMM(b, dst, data, nir_src_as_uint(intr->src[1]) / 4);
+         jay_BROADCAST_IMM(b, T, dst, data, nir_src_as_uint(intr->src[1]) / 4);
       } else {
          /* Shuffle takes a byte index */
-         jay_SHUFFLE(b, JAY_TYPE_U32, dst, data, nj_src(b, intr->src[1]));
+         assert(intr->src[1].ssa->bit_size == 16);
+         jay_SHUFFLE(b, T, dst, data, nj_src(b, intr->src[1]));
       }
 
       break;
@@ -2987,9 +3061,8 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
       unsigned nr = jay_num_values(dst) * jay_ugpr_per_gpr(b->shader);
       dst.num_values_m1 = nr - 1;
 
-      jay_inst *I =
-         jay_SEL_ACTIVE(b, dst, nj_src(b, intr->src[0]), inactive_val);
-      I->type = (intr->def.bit_size == 64) ? JAY_TYPE_U64 : JAY_TYPE_U32;
+      jay_SEL_ACTIVE(b, jay_type(JAY_TYPE_U, MAX2(intr->def.bit_size, 16)), dst,
+                     nj_src(b, intr->src[0]), inactive_val);
       break;
    }
 
@@ -3006,10 +3079,12 @@ jay_emit_intrinsic(struct nir_to_jay_state *nj, nir_intrinsic_instr *intr)
    case nir_intrinsic_gather_lanes_intel: {
       jay_def x = nj_src(b, intr->src[0]);
       if (b->shader->dispatch_width == 32) {
-         jay_MOV(b, dst, jay_collect_two(b, x, nj_src(b, intr->src[1])));
+         jay_MOV(b, dst, jay_collect_two(b, x, nj_src(b, intr->src[1])))->type =
+            jay_type(JAY_TYPE_U, intr->def.bit_size);
       } else {
          unsigned width = b->shader->dispatch_width * jay_num_values(dst);
-         jay_MOV(b, dst, jay_extract_range(x, 0, width));
+         jay_MOV(b, dst, jay_extract_range(x, 0, width))->type =
+            jay_type(JAY_TYPE_U, MAX2(intr->def.bit_size, 16));
       }
       break;
    }
@@ -3426,14 +3501,16 @@ jay_emit_texture(struct nir_to_jay_state *nj, nir_tex_instr *tex)
 
       /* If we shrunk the destination, we need a temporary */
       if (component_mask != BITFIELD_MASK(tex->def.num_components)) {
-         tmp = jay_alloc_def(b, GPR, 32, util_bitcount(component_mask));
+         tmp = jay_alloc_def(b, GPR, jay_size_to_bits(dst.size),
+                             util_bitcount(component_mask));
       }
    }
 
    /* SENDs always write entire GRFs so we need to pad out for uniform dests */
    if (dst.file == UGPR && !residency) {
       unsigned nr = jay_ugpr_per_grf(b->shader) * jay_num_values(tmp);
-      tmp = jay_alloc_def(b, UGPR, 32, nr);
+      tmp = jay_alloc_def(b, UGPR, jay_size_to_bits(dst.size),
+                          nr * (dst.size == JAY_SIZE_16 ? 2 : 1));
    }
 
    if (tex->op == nir_texop_texture_samples) {
@@ -3575,7 +3652,7 @@ jay_emit_texture(struct nir_to_jay_state *nj, nir_tex_instr *tex)
       }
 
       /* We assume that the driver provided the handle in the top 20 bits so
--      * we can use the surface handle directly as the extended descriptor.
+       * we can use the surface handle directly as the extended descriptor.
        * This will be moved to an address register in jay_lower_pre_ra.
        */
       desc_ex_src = surface;
@@ -3641,10 +3718,14 @@ jay_emit_texture(struct nir_to_jay_state *nj, nir_tex_instr *tex)
       jay_MOV(b, jay_extract(dst, 1), jay_extract(tmp, null_mask_component));
    } else if (!jay_defs_equivalent(dst, tmp)) {
       unsigned i = 0;
-      unsigned tmp_stride = dst.file == UGPR ? jay_ugpr_per_grf(b->shader) : 1;
+      unsigned tmp_stride =
+         dst.file == UGPR ?
+            jay_ugpr_per_grf(b->shader) * (dst.size == JAY_SIZE_16 ? 2 : 1) :
+            1;
 
       u_foreach_bit(c, component_mask) {
-         jay_MOV(b, jay_extract(dst, c), jay_extract(tmp, (i++) * tmp_stride));
+         jay_MOV(b, jay_extract(dst, c), jay_extract(tmp, (i++) * tmp_stride))
+            ->type = JAY_TYPE_U | jay_size_to_bits(dst.size);
       }
    }
 
@@ -3675,7 +3756,7 @@ static enum jay_type
 phi_type(nir_def *def)
 {
    return def->bit_size == 1  ? JAY_TYPE_U1 :
-          def->bit_size == 16 ? JAY_TYPE_U16 :
+          def->bit_size <= 16 ? JAY_TYPE_U16 :
                                 JAY_TYPE_U32;
 }
 
@@ -3977,8 +4058,9 @@ jay_emit_block(struct nir_to_jay_state *nj, nir_block *nb)
          if (jay_file_for_def(&nphi->def) != val.file) {
             b->cursor = jay_after_block_logical(block);
             jay_def tmp = val;
-            val = jay_alloc_def(b, jay_file_for_def(&nphi->def), 32,
-                                jay_num_values(val));
+            val =
+               jay_alloc_def(b, jay_file_for_def(&nphi->def),
+                             jay_size_to_bits(val.size), jay_num_values(val));
             jay_foreach_comp(val, c) {
                jay_MOV(b, jay_extract(val, c), jay_extract(tmp, c))->type =
                   type;
@@ -4029,18 +4111,6 @@ jay_emit_cf_list(struct nir_to_jay_state *nj, struct exec_list *list)
    }
 
    return start_block;
-}
-
-static void
-jay_emit_task_mesh_fence_workaround(struct nir_to_jay_state *nj)
-{
-   if (nj->nir->info.stage == MESA_SHADER_MESH ||
-       nj->nir->info.stage == MESA_SHADER_TASK) {
-      /* HSD-22014129519 workaround */
-      jay_emit_barrier(nj, .memory_scope = SCOPE_QUEUE_FAMILY,
-                       .memory_semantics = NIR_MEMORY_RELEASE,
-                       .memory_modes = nir_var_shader_out);
-   }
 }
 
 static void
@@ -4185,8 +4255,8 @@ jay_emit_eot(struct nir_to_jay_state *nj)
                          LSC_ADDR_SIZE_A32, LSC_DATA_SIZE_D32, 1, false,
                          LSC_CACHE(nj->devinfo, STORE, L1UC_L3UC));
 
-         jay_def never = jay_alloc_def(b, FLAG, 32, 1);
-         jay_MOV(b, never, jay_imm(0));
+         jay_def never = jay_alloc_def(b, FLAG, jay_flag_bits(b->func), 1);
+         jay_MOV(b, never, 0);
 
          jay_def srcs[2];
          for (unsigned i = 0; i < 2; i++) {
@@ -4799,15 +4869,25 @@ jay_setup_payload(struct nir_to_jay_state *nj)
          unsigned shift = base % 32;
 
          jay_def mask = shift ? jay_SHR_u32(b, bitmask, shift) : bitmask;
-         jay_def flag = jay_alloc_def(b, FLAG, 32, 1);
+         jay_def flag = jay_alloc_def(b, FLAG, jay_flag_bits(b->func), 1);
 
          if (!jay_is_null(higher)) {
             mask = jay_SEL_u32(b, mask, 0, higher);
          }
 
-         higher = jay_alloc_def(b, UFLAG, 32, 1);
-         jay_CMP(b, JAY_TYPE_U32, GEN_CONDITION_GE, higher, limit_4B, base + n);
-         jay_SEL(b, jay_flag_type(b->func), flag, ~0, mask, higher);
+         if (jay_flag_type(b->func) == JAY_TYPE_U16) {
+            higher = jay_alloc_def(b, UFLAG, 16, 1);
+            jay_CMP(b, JAY_TYPE_U16, GEN_CONDITION_GE, higher,
+                    jay_u2u16(b, limit_4B), base + n);
+
+            jay_SEL(b, JAY_TYPE_U16, flag, ~0, jay_u2u16(b, mask), higher);
+         } else {
+            higher = jay_alloc_def(b, UFLAG, 32, 1);
+            jay_CMP(b, JAY_TYPE_U32, GEN_CONDITION_GE, higher, limit_4B,
+                    base + n);
+
+            jay_SEL(b, JAY_TYPE_U32, flag, ~0, mask, higher);
+         }
 
          jay_def dst = jay_alloc_def(b, UGPR, 32, n);
          jay_def src = jay_collect_vectors(b, &push_data[base], n);
@@ -4916,7 +4996,6 @@ jay_from_nir_function(const struct intel_device_info *devinfo,
    jay_block_add_successor(nj.current_block, nj.exit_block, GPR);
 
    list_addtail(&nj.exit_block->link, &f->blocks);
-   jay_emit_task_mesh_fence_workaround(&nj);
    jay_emit_eot(&nj);
    free(nj.zero_inactive);
    util_dynarray_fini(&nj.converge_blocks);
@@ -5115,8 +5194,6 @@ jay_compile_simd(const struct intel_device_info *devinfo,
       JAY_PASS(s, jay_lower_helpers);
    }
 
-   JAY_PASS(s, jay_lower_send);
-
    if (!(jay_debug & JAY_DBG_NOOPT)) {
       /* jay_assign_accumulators uses a conservative liveness analysis for
        * predication, so assign accumulators before predicating for better
@@ -5131,6 +5208,7 @@ jay_compile_simd(const struct intel_device_info *devinfo,
    }
 
    JAY_PASS(s, jay_lower_simd_width);
+   JAY_PASS(s, jay_lower_send);
    JAY_PASS(s, jay_schedule);
 
    JAY_PASS(s, jay_lower_post_sched, nir->info.float_controls_execution_mode,
@@ -5348,23 +5426,60 @@ jay_compile(const struct intel_device_info *devinfo,
       }
    }
 
-   /* Discard variants with poor VRT occupancy */
+   /* Discard variants with poor estimated throughput, which on xe3+
+    * is the combined effect of the (VRT) thread parallelism and the
+    * instruction-level parallelism achieved by each variant.  It is
+    * only meaningful to compare the product of these variables
+    * together while trying to predict which variant has better
+    * performance, since e.g. a SIMD32 variant of the program can
+    * easily outperform its SIMD16 variant even if it has close to
+    * half the thread parallelism, since the scheduler is typically
+    * able to do around twice the work for a stall of the same number
+    * of cycles, so instruction-level parallelism is improved by a
+    * similar factor, so we must consider the net balance of both
+    * variables in order to tell which variant 'best_simd' can provide
+    * the better trade-off 'best_throughput'.
+    */
    if (devinfo->ver >= 30) {
-      bool selected = false;
+      float best_throughput = -1;
+      unsigned best_latency = ~0u;
+      unsigned best_simd = 0;
+
       for (unsigned simd = largest; simd >= smallest; simd >>= 1) {
-         struct jay_simd_variant *jv = &variants[simd_to_index(simd)];
-         if (!jv->bin)
+         const unsigned i = simd_to_index(simd);
+         if (!variants[i].bin)
             continue;
 
-         /* Also discard extra variants for non-fragment shaders. */
-         if ((jv->bin->stats[0].vrt_size > best_vrt_size &&
-              jv->bin->stats[0].vrt_size > vrt_threshold) ||
-             (orig_nir->info.stage != MESA_SHADER_FRAGMENT && selected)) {
+         const unsigned latency = variants[i].bin->stats[0].cycles;
+         const float throughput = (float)simd / latency *
+            (devinfo->ver < 30 ? 1 :
+             variants[i].bin->stats[0].vrt_threads);
+
+         if (throughput > best_throughput) {
+            best_simd = simd;
+            best_throughput = throughput;
+            best_latency = latency;
+         }
+      }
+
+      /* Drop all variants except for best_simd or perhaps a
+       * fragment-shader variant narrower than best_simd as long as it
+       * has less latency than best_simd, since the PSD is able to spawn
+       * a lower SIMD variant of the PS in cases where there isn't enough
+       * work to fill a SIMD32 thread, in which case SIMD16 has better
+       * ILP than SIMD32 iff it has lower latency (which is most of the
+       * time).
+       */
+      for (unsigned simd = largest; simd >= smallest; simd >>= 1) {
+         const unsigned i = simd_to_index(simd);
+         struct jay_simd_variant *jv = &variants[i];
+         if (jv->bin && !(simd == best_simd ||
+                          (simd < best_simd &&
+                           jv->bin->stats[0].cycles <= best_latency &&
+                           orig_nir->info.stage == MESA_SHADER_FRAGMENT))) {
             ralloc_free(jv->bin);
             jv->bin = NULL;
             modes &= ~simd;
-         } else {
-            selected = true;
          }
       }
    }

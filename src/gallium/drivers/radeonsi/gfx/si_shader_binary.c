@@ -351,6 +351,10 @@ void si_shader_binary_clean(struct si_shader_binary *binary)
    free((void *)binary->code_buffer);
    binary->code_buffer = NULL;
 
+   free(binary->disasm_string);
+   binary->disasm_string = NULL;
+   binary->disasm_size = 0;
+
    free(binary->llvm_ir_string);
    binary->llvm_ir_string = NULL;
 
@@ -393,7 +397,7 @@ static void print_disassembly(const char *disasm, size_t nbytes,
 
    if (file) {
       fprintf(file, "Shader %s disassembly:\n", name);
-      fprintf(file, "%*s", (int)nbytes, disasm);
+      fwrite(disasm, 1, nbytes, file);
    }
 }
 

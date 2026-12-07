@@ -1474,6 +1474,25 @@ use_hw_binning(struct tu_cmd_buffer *cmd)
    return vsc->binning_possible && vsc->binning_useful;
 }
 
+/* An imageless framebuffer bounds its tiles by the layers of its attachment
+ * views, which can let them outgrow the LRZ padding of an image with more
+ * layers.
+ */
+static bool
+fdm_offset_tiles_exceed_lrz_padding(const struct tu_cmd_buffer *cmd)
+{
+   const VkExtent2D tile0 = cmd->state.tiling->tile0;
+
+   for (unsigned i = 0; i < cmd->state.pass->attachment_count; i++) {
+      const struct tu_image_view *iview = cmd->state.attachments[i];
+      if (iview && (tile0.width > iview->image->max_tile_w_constraint_fdm ||
+                    tile0.height > iview->image->max_tile_h_constraint_fdm))
+         return true;
+   }
+
+   return false;
+}
+
 static bool
 use_sysmem_rendering(struct tu_cmd_buffer *cmd,
                      tu_autotune::rp_ctx_t *rp_ctx,
@@ -1487,6 +1506,11 @@ use_sysmem_rendering(struct tu_cmd_buffer *cmd,
    /* can't fit attachments into gmem */
    if (!cmd->state.tiling->possible) {
       cmd->state.rp.force_render_mode_reason = "Can't fit attachments into gmem";
+      return true;
+   }
+
+   if (cmd->state.pass->has_fdm && fdm_offset_tiles_exceed_lrz_padding(cmd)) {
+      cmd->state.rp.force_render_mode_reason = "Tiles exceed the FDM offset LRZ padding";
       return true;
    }
 
@@ -9491,6 +9515,25 @@ tu_indirect_draw_max_count(uint32_t stride)
    return MAX2(max_fetch_size / stride, 1);
 }
 
+/* See indirect_multi_binning_quirk. Returns true if legacy packets must be used. */
+template <chip CHIP>
+static bool
+tu6_indirect_draw_quirk(struct tu_cmd_buffer *cmd, bool can_use_legacy)
+{
+   if (CHIP > A6XX || !cmd->device->physical_device->info->props.indirect_multi_binning_quirk)
+      return false;
+
+   if (cmd->state.rp.disable_gmem)
+      return false;
+
+   if (can_use_legacy && cmd->device->a6xx_use_legacy_indirect_draws && !vs_params_offset(cmd))
+      return true;
+
+   cmd->state.rp.disable_gmem = true;
+   cmd->state.rp.force_render_mode_reason = "Indirect draw on a630_sqe firmware (CP_DRAW_INDIRECT_MULTI hang)";
+   return false;
+}
+
 template <chip CHIP>
 VKAPI_ATTR void VKAPI_CALL
 tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
@@ -9503,12 +9546,24 @@ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, buf, _buffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   const bool legacy = tu6_indirect_draw_quirk<CHIP>(cmd, true);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
    if (cmd->device->physical_device->info->props.indirect_draw_wfm_quirk)
       draw_wfm(cmd);
 
    tu6_draw_common<CHIP>(cmd, cs, false, 0);
+
+   if (legacy) {
+      uint64_t indirect_va = vk_buffer_address(&buf->vk, offset);
+      for (uint32_t i = 0; i < drawCount; i++) {
+         tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT, 3);
+         tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_AUTO_INDEX));
+         tu_cs_emit_qw(cs, indirect_va + (uint64_t) i * stride);
+      }
+      trace_end_draw(&cmd->rp_trace, cs);
+      return;
+   }
 
    const uint32_t dst_off = vs_params_offset(cmd);
    const uint32_t limit = tu_indirect_draw_max_count<CHIP>(stride);
@@ -9550,12 +9605,26 @@ tu_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, buf, _buffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   const bool legacy = tu6_indirect_draw_quirk<CHIP>(cmd, true);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
    if (cmd->device->physical_device->info->props.indirect_draw_wfm_quirk)
       draw_wfm(cmd);
 
    tu6_draw_common<CHIP>(cmd, cs, true, 0);
+
+   if (legacy) {
+      uint64_t indirect_va = vk_buffer_address(&buf->vk, offset);
+      for (uint32_t i = 0; i < drawCount; i++) {
+         tu_cs_emit_pkt7(cs, CP_DRAW_INDX_INDIRECT, 6);
+         tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
+         tu_cs_emit_qw(cs, cmd->state.index_va);
+         tu_cs_emit(cs, cmd->state.max_index_count);
+         tu_cs_emit_qw(cs, indirect_va + (uint64_t) i * stride);
+      }
+      trace_end_draw(&cmd->rp_trace, cs);
+      return;
+   }
 
    const uint32_t dst_off = vs_params_offset(cmd);
    const uint32_t limit = tu_indirect_draw_max_count<CHIP>(stride);
@@ -9702,6 +9771,7 @@ tu_CmdDrawIndirectCount(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, count_buf, countBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   tu6_indirect_draw_quirk<CHIP>(cmd, false);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
    /* It turns out that the firmware we have for a650 only partially fixed the
@@ -9757,6 +9827,7 @@ tu_CmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer,
    VK_FROM_HANDLE(tu_buffer, count_buf, countBuffer);
    struct tu_cs *cs = &cmd->draw_cs;
 
+   tu6_indirect_draw_quirk<CHIP>(cmd, false);
    tu6_emit_empty_vs_params<CHIP>(cmd);
 
    draw_wfm(cmd);

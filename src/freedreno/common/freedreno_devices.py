@@ -143,6 +143,7 @@ a6xx_gen1_low = GPUProps(
         reg_size_vec4 = 48,
         instr_cache_size = 64,
         indirect_draw_wfm_quirk = True,
+        indirect_multi_binning_quirk = True,
         draw_auto_stale_stride_quirk = True,
         predicated_binning_quirk = True,
         depth_bounds_require_depth_test_quirk = True,
@@ -165,6 +166,7 @@ a6xx_gen1 = GPUProps(
         reg_size_vec4 = 96,
         instr_cache_size = 64,
         indirect_draw_wfm_quirk = True,
+        indirect_multi_binning_quirk = True,
         draw_auto_stale_stride_quirk = True,
         predicated_binning_quirk = True,
         depth_bounds_require_depth_test_quirk = True,
@@ -178,6 +180,7 @@ a6xx_gen2 = GPUProps(
         has_z24uint_s8uint = True,
         broken_msaa_z24s8_ubwc_quirk = True,
         indirect_draw_wfm_quirk = True,
+        indirect_multi_binning_quirk = True,
         draw_auto_stale_stride_quirk = True,
         predicated_binning_quirk = True,
         depth_bounds_require_depth_test_quirk = True, # TODO: check if true
@@ -362,7 +365,8 @@ add_gpus([
     ], A6xxGPUInfo(
         CHIP.A6XX,
         [a6xx_base, a6xx_gen1, GPUProps(draw_auto_stale_stride_quirk = False,
-                                         predicated_binning_quirk = False)],
+                                         predicated_binning_quirk = False,
+                                         indirect_multi_binning_quirk = False)],
         gmem_size = 512 * 1024,
         num_ccu = 1,
         tile_align_w = 32,
@@ -712,6 +716,7 @@ add_gpus([
             is_a702 = True,
             draw_auto_stale_stride_quirk = False,
             predicated_binning_quirk = False,
+            indirect_multi_binning_quirk = False,
             )
         ],
         gmem_size = 128 * 1024,
@@ -802,6 +807,7 @@ a7xx_base = GPUProps(
         has_pred_bit = True,
         has_pc_dgen_so_cntl = True,
         has_eolm_eogm = True,
+        has_generic_clear = True,
 
         round_robin_errata = True,
         max_texel_buffer_range_elements = 1 << 27,
@@ -852,6 +858,7 @@ a7xx_gen2 = GPUProps(
         QCTDD08049535 = True,
         QCTDD08901551 = True,
         QCTDD08517960 = True,
+        QCTDD11168486 = True,
         # TODO we might need to check if fw supports the w/a:
         # QCTDD10497382 = True,
     )
@@ -866,7 +873,6 @@ a7xx_gen3 = GPUProps(
         gmem_vpc_attr_buf_size = 0xc000,
         ubwc_unorm_snorm_int_compatible = True,
         supports_uav_ubwc = True,
-        has_generic_clear = True,
         gs_vpc_adjacency_quirk = True,
         ubwc_all_formats_compatible = True,
         has_compliant_dp4acc = True,

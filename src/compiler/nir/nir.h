@@ -2439,6 +2439,8 @@ bool nir_intrinsic_can_reorder(nir_intrinsic_instr *instr);
 bool nir_instr_can_speculate(nir_instr *instr);
 bool nir_intrinsic_writes_external_memory(const nir_intrinsic_instr *instr);
 
+bool nir_instr_can_change_active_invocations(nir_instr *instr);
+
 static inline bool
 nir_intrinsic_has_semantic(const nir_intrinsic_instr *intr,
                            nir_intrinsic_semantic_flag flag)
@@ -5709,7 +5711,6 @@ bool nir_opt_group_loads(nir_shader *shader, nir_load_grouping grouping,
 
 bool nir_shrink_vec_array_vars(nir_shader *shader, nir_variable_mode modes);
 bool nir_split_array_vars(nir_shader *shader, nir_variable_mode modes);
-bool nir_split_var_copies(nir_shader *shader);
 bool nir_separate_merged_clip_cull_io(nir_shader *nir);
 bool nir_split_per_member_structs(nir_shader *shader);
 bool nir_split_struct_vars(nir_shader *shader, nir_variable_mode modes);
@@ -7138,9 +7139,10 @@ bool nir_opt_algebraic_before_ffma(nir_shader *shader);
 bool nir_opt_algebraic_before_lower_int64(nir_shader *shader);
 bool nir_opt_algebraic_late(nir_shader *shader);
 bool nir_opt_algebraic_distribute_src_mods(nir_shader *shader);
-bool nir_opt_algebraic_integer_promotion(nir_shader *shader);
+bool nir_opt_algebraic_integer_promotion(nir_shader *shader, unsigned min_bit_size);
 bool nir_opt_reassociate_matrix_mul(nir_shader *shader);
 bool nir_opt_reassociate_for_fma(nir_shader *shader);
+bool nir_opt_algebraic_sorts(nir_shader *shader);
 bool nir_opt_constant_folding(nir_shader *shader);
 
 bool nir_opt_fp_math_ctrl(nir_shader *shader);
