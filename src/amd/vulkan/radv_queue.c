@@ -513,7 +513,10 @@ radv_emit_compute_scratch(struct radv_device *device, struct radv_cmd_stream *cs
       radeon_emit(rsrc1);
    }
 
-   radeon_set_sh_reg(R_00B860_COMPUTE_TMPRING_SIZE, tmpring_size);
+   if (gpu_info->gfx_level >= GFX13)
+      radeon_set_sh_reg(R_00B858_COMPUTE_TMPRING_SIZE, tmpring_size);
+   else
+      radeon_set_sh_reg(R_00B860_COMPUTE_TMPRING_SIZE, tmpring_size);
 
    radeon_end();
 }
@@ -663,14 +666,16 @@ radv_emit_compute(struct radv_device *device, struct radv_cmd_stream *cs, bool i
    }
 
    if (pdev->info.gfx_level >= GFX12) {
-      if (is_compute_queue) {
-         ac_pm4_set_reg(pm4, R_00B8BC_COMPUTE_DISPATCH_INTERLEAVE,
-                        S_00B8BC_INTERLEAVE_1D(preamble_state.gfx11.compute_dispatch_interleave));
-      } else {
-         ac_pm4_set_reg_custom(pm4, R_00B8BC_COMPUTE_DISPATCH_INTERLEAVE - SI_SH_REG_OFFSET,
-                               S_00B8BC_INTERLEAVE_1D(preamble_state.gfx11.compute_dispatch_interleave),
-                               PKT3_SET_SH_REG_INDEX, 2);
-      }
+      unsigned reg =
+         pdev->info.gfx_level >= GFX13 ? R_00B898_COMPUTE_DISPATCH_INTERLEAVE : R_00B8BC_COMPUTE_DISPATCH_INTERLEAVE;
+      unsigned value = pdev->info.gfx_level >= GFX13
+                          ? S_00B898_INTERLEAVE_1D(preamble_state.gfx11.compute_dispatch_interleave)
+                          : S_00B8BC_INTERLEAVE_1D(preamble_state.gfx11.compute_dispatch_interleave);
+
+      if (is_compute_queue)
+         ac_pm4_set_reg(pm4, reg, value);
+      else
+         ac_pm4_set_reg_custom(pm4, reg - SI_SH_REG_OFFSET, value, PKT3_SET_SH_REG_INDEX, 2);
    }
 
    ac_pm4_finalize(pm4);
@@ -1958,10 +1963,10 @@ radv_queue_internal_submit(struct radv_queue *queue, struct ac_cmdbuf *cs)
    return true;
 }
 
-int
-radv_queue_init(struct radv_device *device, struct radv_queue *queue, int idx,
-                const VkDeviceQueueCreateInfo *create_info,
-                const VkDeviceQueueGlobalPriorityCreateInfo *global_priority)
+static VkResult
+radv_queue_init_common(struct radv_device *device, struct radv_queue *queue, int idx,
+                       const VkDeviceQueueCreateInfo *create_info,
+                       const VkDeviceQueueGlobalPriorityCreateInfo *global_priority)
 {
    const struct radv_physical_device *pdev = radv_device_physical(device);
 
@@ -1973,7 +1978,31 @@ radv_queue_init(struct radv_device *device, struct radv_queue *queue, int idx,
    else
       queue->hw_ctx = device->hw_ctx[queue->priority];
 
-   VkResult result = vk_queue_init(&queue->vk, &device->vk, create_info, idx);
+   return vk_queue_init(&queue->vk, &device->vk, create_info, idx);
+}
+
+static VkResult
+radv_queue_init_utrace_command_pool(struct radv_device *device, struct radv_queue *queue)
+{
+   if (!device->utrace.context)
+      return VK_SUCCESS;
+
+   VkCommandPoolCreateInfo pool_info = {
+      .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+      .queueFamilyIndex = queue->vk.queue_family_index,
+   };
+
+   return vk_common_CreateCommandPool(radv_device_to_handle(device), &pool_info, NULL, &queue->utrace_command_pool);
+}
+
+VkResult
+radv_queue_init(struct radv_device *device, struct radv_queue *queue, int idx,
+                const VkDeviceQueueCreateInfo *create_info,
+                const VkDeviceQueueGlobalPriorityCreateInfo *global_priority)
+{
+   const struct radv_physical_device *pdev = radv_device_physical(device);
+
+   VkResult result = radv_queue_init_common(device, queue, idx, create_info, global_priority);
    if (result != VK_SUCCESS)
       return result;
 
@@ -2001,17 +2030,9 @@ radv_queue_init(struct radv_device *device, struct radv_queue *queue, int idx,
       queue->vk.driver_submit = radv_queue_submit;
    }
 
-   if (device->utrace.context) {
-      VkCommandPoolCreateInfo pool_info = {
-         .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-         .queueFamilyIndex = queue->vk.queue_family_index,
-      };
-
-      result =
-         vk_common_CreateCommandPool(radv_device_to_handle(device), &pool_info, NULL, &queue->utrace_command_pool);
-      if (result != VK_SUCCESS)
-         goto fail;
-   }
+   result = radv_queue_init_utrace_command_pool(device, queue);
+   if (result != VK_SUCCESS)
+      goto fail;
 
    /* Use internal synchronization for UVD < 6.3 to prevent a possible
     * race between application submissions and destroying the video session.
@@ -2023,6 +2044,31 @@ radv_queue_init(struct radv_device *device, struct radv_queue *queue, int idx,
 fail:
    vk_queue_finish(&queue->vk);
    return result;
+}
+
+VkResult
+radv_queue_init_emulated(struct radv_device *device, struct radv_queue *queue, int idx,
+                         const VkDeviceQueueCreateInfo *create_info,
+                         const VkDeviceQueueGlobalPriorityCreateInfo *global_priority, struct radv_queue *real_queue)
+{
+   VkResult result = radv_queue_init_common(device, queue, idx, create_info, global_priority);
+   if (result != VK_SUCCESS)
+      return result;
+
+   /* Submissions to an emulated queue are redirected to the real queue by the common runtime, so it doesn't own any
+    * hardware state.
+    */
+   assert(real_queue->state.qf == queue->state.qf && real_queue->hw_ctx == queue->hw_ctx);
+   vk_queue_set_emulated(&queue->vk, &real_queue->vk);
+
+   /* The utrace layer allocates command buffers from the pool of the queue the application submits to. */
+   result = radv_queue_init_utrace_command_pool(device, queue);
+   if (result != VK_SUCCESS) {
+      vk_queue_finish(&queue->vk);
+      return result;
+   }
+
+   return VK_SUCCESS;
 }
 
 static void

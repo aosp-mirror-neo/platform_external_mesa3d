@@ -398,7 +398,7 @@ fd_init_compute_caps(struct fd_screen *screen)
    if (screen->info->props.supports_double_threadsize)
       caps->subgroup_sizes |= 2 * screen->info->threadsize_base;
 
-   caps->max_subgroups = screen->info->max_waves;
+   caps->max_subgroups = screen->info->max_wg_waves;
 
    caps->max_variable_threads_per_block = compiler->max_variable_workgroup_size;
 }
@@ -888,8 +888,16 @@ fd_screen_query_dmabuf_modifiers(struct pipe_screen *pscreen,
          if (modifiers)
             modifiers[num] = all_modifiers[i];
 
-         if (external_only)
-            external_only[num] = !is_rendering_supported(pscreen, format);
+         /* YUV formats must be sampled through samplerExternalOES: the
+          * state tracker only lowers the YUV to RGB conversion (and adds the
+          * per-plane views) for external samplers, so a plain sampler2D on a
+          * YUV image returns raw plane values.  Being renderable (for
+          * GL_EXT_YUV_target) says nothing about sampling it as RGB.
+          */
+         if (external_only) {
+            external_only[num] = util_format_is_yuv(format) ||
+                                 !is_rendering_supported(pscreen, format);
+         }
       }
 
       num++;

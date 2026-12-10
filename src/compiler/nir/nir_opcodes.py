@@ -358,9 +358,9 @@ for src_t in [tint, tuint, tfloat, tbool]:
                                    dst_t + str(dst_bit_size), src_t, conv_expr)
           elif src_t == tfloat and dst_t in [tint, tuint]:
               # SPIRV specifies that OpConvertFToU and OpConvertFToS are UB if
-              # the input is out of range of the output.  glsl 4.60 just says
-              # "It is undefined to convert a negative floating-point value to
-              # an uint.", but we define the NIR opcodes the SPIRV way.
+              # the converted value is out of range of the output.  glsl 4.60
+              # just says "It is undefined to convert a negative floating-point
+              # value to an uint.", but we define the NIR opcodes the SPIRV way.
               if dst_t == tuint:
                    min = "0.0"
                    # 2^dst_bit_size is a power of 2 and exactly representable
@@ -372,7 +372,7 @@ for src_t in [tint, tuint, tfloat, tbool]:
                    # unlike i_intN_max() which rounds up when converted.
                    max = "{}.0".format(2 ** (dst_bit_size - 1))
               conv_expr = f"""
-                if (isnan(src0) || src0 < {min} || src0 >= {max}) {{
+                if (isnan(src0) || trunc(src0) < {min} || trunc(src0) >= {max}) {{
                    poison = true;
                    dst = 0;
                 }} else {{
@@ -1049,7 +1049,18 @@ binop("umin", tuint, _2src_commutative + associative, "MIN2(src0, src1)")
 binop("imax", tint, _2src_commutative + associative, "MAX2(src0, src1)")
 binop("umax", tuint, _2src_commutative + associative, "MAX2(src0, src1)")
 
-binop("fpow", tfloat, "", "bit_size == 64 ? pow(src0, src1) : powf(src0, src1)")
+# This is closer to IEEE powr than pow,
+# with poison restrictions from GLSL.std.450 pow.
+binop("fpow", tfloat, "", """
+if (isnan(src0)) {
+   dst = src0;
+} else if (isnan(src1)) {
+   dst = src1;
+} else {
+   dst = bit_size == 64 ? pow(src0, src1) : powf(src0, src1);
+}
+poison = src0 < 0 || (src0 == 0 && src1 <= 0);
+""")
 
 binop_horiz("pack_half_2x16_split", 1, tuint32, 1, tfloat32, 1, tfloat32,
             "pack_half_1x16(src0.x) | ((uint32_t)pack_half_1x16(src1.x) << 16)")
@@ -1079,9 +1090,6 @@ are from the low five bits of src0 and src1, respectively.
 
 opcode("ldexp", 0, tfloat, [0, 0], [tfloat, tint32], False, "", """
 dst = (bit_size == 64) ? ldexp(src0, src1) : ldexpf(src0, src1);
-/* flush denormals to zero. */
-if (!isnormal(dst))
-   dst = copysignf(0.0f, src0);
 """)
 
 binop("fcopysign_pco", tfloat, "", "bit_size == 64 ? copysign(src0, src1) : copysignf(src0, src1)")
@@ -1378,15 +1386,15 @@ def quadop_horiz(name, output_size, src1_size, src2_size, src3_size,
 
 opcode("bitfield_insert", 0, tuint, [0, 0, 0, 0],
        [tuint, tuint, tint32, tint32], False, "", """
-unsigned base = src0, insert = src1;
+uint64_t base = src0, insert = src1;
 int offset = src2, bits = src3;
 if (bits == 0) {
    dst = base;
-} else if (offset < 0 || bits < 0 || bits + offset > 32) {
+} else if (offset < 0 || bits < 0 || bits + offset > bit_size) {
    dst = 0;
    poison = true;
 } else {
-   unsigned mask = ((1ull << bits) - 1) << offset;
+   uint64_t mask = BITFIELD64_MASK(bits) << offset;
    dst = (base & ~mask) | ((insert << offset) & mask);
 }
 """)
@@ -1753,9 +1761,6 @@ unop_convert("fisfinite32", tbool32, tfloat, "isfinite(src0)", preserve_inf + pr
 # 16-bit ldexp with 16-bit exponent for bifrost
 opcode("ldexp16_pan", 0, tfloat16, [0, 0], [tfloat16, tint16], False, "", """
 dst = ldexpf(src0, src1);
-/* flush denormals to zero. */
-if (!isnormal(dst))
-   dst = copysignf(0.0f, src0);
 """)
 
 # vc4-specific opcodes

@@ -118,8 +118,6 @@ struct ac_compiler_info {
    uint32_t wave64_vgpr_alloc_granularity;
    uint32_t wave64_vgpr_encode_granularity;
 
-   uint32_t lds_size_per_workgroup;
-
    uint32_t hs_offchip_workgroup_dw_size;
 
    /* Flags */
@@ -446,6 +444,7 @@ struct radeon_info {
    uint32_t attribute_ring_size_per_se;   /* GFX11+ */
    uint32_t pos_ring_size_per_se;         /* GFX12+ */
    uint32_t prim_ring_size_per_se;        /* GFX12+ */
+   uint32_t pos_prim_ring_unit_size;      /* GFX12+ */
    uint32_t pos_ring_offset;              /* GFX12+ */
    uint32_t prim_ring_offset;             /* GFX12+ */
    uint32_t total_attribute_pos_prim_ring_size; /* GFX11+ */

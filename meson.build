@@ -660,10 +660,25 @@ if not have_mtls_dialect
     # The way to specify the TLSDESC dialect is architecture-specific.
     # We probe both because there is not a fallback guaranteed to work for all
     # future architectures.
+    #
+    # The TLS access has to live in a shared library: in an executable the
+    # linker relaxes it, even with -fpic, so the test would pass without libc
+    # support (e.g. glibc on RISC-V, which rejects R_RISCV_TLSDESC).
+    conftest_tlsdesc = files('build-support/conftest-tlsdesc.c')
+    conftest_tlsdesc_dir = join_paths(meson.project_build_root(), 'meson-private')
+    conftest_tlsdesc_lib = join_paths(conftest_tlsdesc_dir, 'libconftest-tlsdesc.so')
     foreach tlsdesc_arg : ['-mtls-dialect=gnu2', '-mtls-dialect=desc']
-      # -fpic to force dynamic tls, otherwise TLS relaxation defeats check
-      tlsdesc_test = cc.run('int __thread x; int main() { return x; }',
-                            args: [tlsdesc_arg, '-fpic'],
+      tlsdesc_lib = run_command(cc.cmd_array(), get_option('c_args'),
+                                get_option('c_link_args'), tlsdesc_arg,
+                                '-fpic', '-shared', '-DCONFTEST_TLSDESC_LIB',
+                                '-o', conftest_tlsdesc_lib, conftest_tlsdesc,
+                                check : false)
+      if tlsdesc_lib.returncode() != 0
+        continue
+      endif
+      tlsdesc_test = cc.run(conftest_tlsdesc,
+                            args: [conftest_tlsdesc_lib,
+                                   '-Wl,-rpath,' + conftest_tlsdesc_dir],
                             name: tlsdesc_arg)
       if tlsdesc_test.returncode() == 0 and (
             # check for lld 13 bug: https://gitlab.freedesktop.org/mesa/mesa/-/issues/5665
@@ -717,7 +732,7 @@ if with_gallium_d3d12 or with_microsoft_clc or with_microsoft_vk or (with_any_vk
   dep_dxheaders = dependency('directx-headers', required : false)
   if not dep_dxheaders.found()
     dep_dxheaders = dependency('DirectX-Headers',
-      version : '>= 1.619.1',
+      version : '>= 1.620.2',
       fallback : ['DirectX-Headers', 'dep_dxheaders'],
       required : with_gallium_d3d12 or with_microsoft_vk
     )
@@ -2035,9 +2050,9 @@ else
   llvm_modules += ['mcjit']
 endif
 
-if (with_amd_vk or with_gallium_radeonsi) and amd_with_llvm
+if ((with_amd_vk or with_gallium_radeonsi) and amd_with_llvm) or llvm_with_orcjit
   _llvm_version = '>= 18.0.0'
-elif with_clc or llvm_with_orcjit
+elif with_clc
   _llvm_version = '>= 15.0.0'
 else
   _llvm_version = '>= 8.0.0'

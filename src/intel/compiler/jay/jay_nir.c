@@ -1053,6 +1053,20 @@ jay_process_nir(const struct intel_device_info *devinfo,
       BRW_NIR_PASS(nir_opt_offsets, &offset_options);
    }
 
+   /* Jay cannot model reconvergence from HALT instructions without introducing
+    * lots of hidden, UGPR-only basic blocks to join the critical edges, and
+    * fixing things up in NIR cancels most of the benefits that HALT provided
+    * in the first place, so for now we'll just lower HALT away to more IF/ELSE
+    *
+    * This can make loops divergent, so it must come before uniform loads are
+    * blockified based on the divergence of their offsets.
+    */
+   if (JAY_NIR_PASS(nir_lower_halt_to_return)) {
+      JAY_NIR_PASS(nir_lower_returns);
+      JAY_NIR_PASS(nir_lower_vars_to_ssa);
+      JAY_NIR_PASS(nir_opt_if, nir_opt_if_optimize_phi_true_false);
+   }
+
    brw_postprocess_nir_opts(pt);
 }
 
@@ -1060,11 +1074,13 @@ jay_process_nir(const struct intel_device_info *devinfo,
  * Returns a bitmask of 8 | 16 | 32 containing selected SIMD modes.
  */
 unsigned
-jay_select_simd(const struct intel_device_info *devinfo, nir_shader *nir)
+jay_select_simd(const struct intel_device_info *devinfo, nir_shader *nir,
+                uint8_t simd_override)
 {
    /* TODO: multipolygon */
    unsigned simd_debug_modes =
-      intel_simd_debug_allowed_modes(nir->info.stage) << 3;
+      intel_simd_debug_allowed_modes_for_shader(nir->info.stage,
+                                                simd_override) << 3;
    unsigned undesirable_modes = ~simd_debug_modes;
    unsigned unsupported_modes = ~(32 | 16 | (devinfo->ver < 20 ? 8 : 0));
    unsigned smallest_mode = devinfo->ver >= 20 ? 16 : 8;
@@ -1151,7 +1167,7 @@ jay_select_simd(const struct intel_device_info *devinfo, nir_shader *nir)
    /* Step 3: Handle SIMD overrides.  Undesirable modes become allowed,
     * any modes not in our override becomes undesirable.
     */
-   if (intel_simd_debug_forced(nir->info.stage)) {
+   if (intel_simd_debug_forced_for_shader(nir->info.stage, simd_override)) {
       undesirable_modes &= ~simd_debug_modes;
    }
 

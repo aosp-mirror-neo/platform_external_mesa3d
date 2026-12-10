@@ -13,6 +13,7 @@
 #include "nir/nir_xfb_info.h"
 #include "nir/radv_nir.h"
 #include "tools/radv_debug_hang.h"
+#include "tools/radv_sqtt.h"
 #include "util/os_time.h"
 #include "radv_aco_shader_info.h"
 #include "radv_device.h"
@@ -712,10 +713,15 @@ radv_shader_combine_cfg_vs_tcs(const struct radv_device *device, const struct ra
    if (rsrc1_out) {
       uint32_t rsrc1 = vs->config.rsrc1;
 
-      if (G_00B848_VGPRS(tcs->config.rsrc1) > G_00B848_VGPRS(rsrc1))
-         rsrc1 = (rsrc1 & C_00B848_VGPRS) | (tcs->config.rsrc1 & ~C_00B848_VGPRS);
-      if (G_00B228_SGPRS(tcs->config.rsrc1) > G_00B228_SGPRS(rsrc1))
-         rsrc1 = (rsrc1 & C_00B228_SGPRS) | (tcs->config.rsrc1 & ~C_00B228_SGPRS);
+      if (pdev->info.gfx_level >= GFX13) {
+         if (G_00B848_VGPRS_GFX13(tcs->config.rsrc1) > G_00B848_VGPRS_GFX13(rsrc1))
+            rsrc1 = (rsrc1 & C_00B848_VGPRS_GFX13) | (tcs->config.rsrc1 & ~C_00B848_VGPRS_GFX13);
+      } else {
+         if (G_00B848_VGPRS_GFX6(tcs->config.rsrc1) > G_00B848_VGPRS_GFX6(rsrc1))
+            rsrc1 = (rsrc1 & C_00B848_VGPRS_GFX6) | (tcs->config.rsrc1 & ~C_00B848_VGPRS_GFX6);
+         if (G_00B228_SGPRS(tcs->config.rsrc1) > G_00B228_SGPRS(rsrc1))
+            rsrc1 = (rsrc1 & C_00B228_SGPRS) | (tcs->config.rsrc1 & ~C_00B228_SGPRS);
+      }
       if (G_00B428_LS_VGPR_COMP_CNT(tcs->config.rsrc1) > G_00B428_LS_VGPR_COMP_CNT(rsrc1))
          rsrc1 = (rsrc1 & C_00B428_LS_VGPR_COMP_CNT) | (tcs->config.rsrc1 & ~C_00B428_LS_VGPR_COMP_CNT);
 
@@ -746,10 +752,15 @@ radv_shader_combine_cfg_vs_gs(const struct radv_device *device, const struct rad
    if (rsrc1_out) {
       uint32_t rsrc1 = vs->config.rsrc1;
 
-      if (G_00B848_VGPRS(gs->config.rsrc1) > G_00B848_VGPRS(rsrc1))
-         rsrc1 = (rsrc1 & C_00B848_VGPRS) | (gs->config.rsrc1 & ~C_00B848_VGPRS);
-      if (G_00B228_SGPRS(gs->config.rsrc1) > G_00B228_SGPRS(rsrc1))
-         rsrc1 = (rsrc1 & C_00B228_SGPRS) | (gs->config.rsrc1 & ~C_00B228_SGPRS);
+      if (pdev->info.gfx_level >= GFX13) {
+         if (G_00B848_VGPRS_GFX13(gs->config.rsrc1) > G_00B848_VGPRS_GFX13(rsrc1))
+            rsrc1 = (rsrc1 & C_00B848_VGPRS_GFX13) | (gs->config.rsrc1 & ~C_00B848_VGPRS_GFX13);
+      } else {
+         if (G_00B848_VGPRS_GFX6(gs->config.rsrc1) > G_00B848_VGPRS_GFX6(rsrc1))
+            rsrc1 = (rsrc1 & C_00B848_VGPRS_GFX6) | (gs->config.rsrc1 & ~C_00B848_VGPRS_GFX6);
+         if (G_00B228_SGPRS(gs->config.rsrc1) > G_00B228_SGPRS(rsrc1))
+            rsrc1 = (rsrc1 & C_00B228_SGPRS) | (gs->config.rsrc1 & ~C_00B228_SGPRS);
+      }
       if (G_00B228_GS_VGPR_COMP_CNT(gs->config.rsrc1) > G_00B228_GS_VGPR_COMP_CNT(rsrc1))
          rsrc1 = (rsrc1 & C_00B228_GS_VGPR_COMP_CNT) | (gs->config.rsrc1 & ~C_00B228_GS_VGPR_COMP_CNT);
 
@@ -2402,6 +2413,9 @@ radv_create_vs_prolog(struct radv_device *device, const struct radv_vs_prolog_ke
    prolog->key.vs = *key;
    prolog->nontrivial_divisors = key->nontrivial_divisors;
 
+   if (device->sqtt.bo)
+      radv_sqtt_register_shader_part(device, prolog, binary, stage.info.wave_size, MESA_SHADER_VERTEX);
+
    if (dump_shader) {
       fprintf(stderr, "Vertex prolog");
       fprintf(stderr, "\ndisasm:\n%s\n", prolog->disasm_string);
@@ -2466,6 +2480,9 @@ radv_create_ps_epilog(struct radv_device *device, const struct radv_ps_epilog_ke
       goto fail;
 
    epilog->key.ps = *key;
+
+   if (device->sqtt.bo)
+      radv_sqtt_register_shader_part(device, epilog, binary, info.wave_size, MESA_SHADER_FRAGMENT);
 
    if (dump_shader) {
       fprintf(stderr, "Fragment epilog");

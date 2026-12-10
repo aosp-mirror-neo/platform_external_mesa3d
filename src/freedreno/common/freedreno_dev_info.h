@@ -63,6 +63,11 @@ struct fd_dev_info {
    /* The maximum number of simultaneous waves per core. */
    uint32_t max_waves;
 
+   /* The maximum number of waves of threadsize_base in one workgroup, the
+    * limit exposed through the API.
+    */
+   uint32_t max_wg_waves;
+
    /* Local Memory (i.e. shared memory in GL/Vulkan) and compute shader
     * const registers, as well as other things not relevant here, share the
     * same storage space, called the Local Buffer or LB. This is the size of
@@ -574,8 +579,24 @@ struct fd_dev_info {
        */
       bool has_resbase;
 
+      /* Whether GRAS_QUALITY_BUFFER_INFO.TILE_MODE exists (a740+). Without it
+       * the fragment shading rate attachment is always read as linear.
+       */
+      bool has_fsr_attachment_tile_mode;
+
+      /* Whether SUBPASS_FENCE can be used as a lighter-weight GMEM-only
+       * UCHE invalidate and slice-local wait for by-region barriers.
+       */
+      bool has_subpass_fence;
+
       /* On a750+ SUBPASS_FENCE also implicitly does CCU_RESOLVE_CLEAN */
       bool subpass_fence_cleans_resolve;
+
+      /* Whether SP_PS_CNTL_1.WAVE_PAIR_MODE can dispatch FS wave pairs two
+       * at a time (A8XX_WAVE_PAIR_ENABLE). The two pairs get registers
+       * together.
+       */
+      bool has_fs_wave_pair_mode;
    } props;
 
 #define FD_QUIRK(info, name) (info)->quirks.name
@@ -592,6 +613,10 @@ struct fd_dev_info {
        * of dst_type
        */
       bool QCTDD06363318_movs_half : 1;
+      /* alias.tex gives wrong results when a tex instruction has a half and
+       * a full alias register with the same number, e.g. hr40.x and r40.x.
+       */
+      bool QCTDD07824087_alias_fp_hp : 1;
       /* On a7xx gen1/gen2, when the FS varyings in VPC take an odd number of
        * vec4 slots (+ some conditions about number of contexts and visible
        * prims that are impossible to detect), VPC_PS_CNTL::NUMNONPOSVAR has to

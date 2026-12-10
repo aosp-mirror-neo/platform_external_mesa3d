@@ -833,6 +833,7 @@ a7xx_gen1 = GPUProps(
         max_desc_prefetches_binning_vs = 16,
         enable_tp_ubwc_flag_hint = True,
         reading_shading_rate_requires_smask_quirk = True,
+        QCTDD07824087 = True,
         QCTDD08049535 = True,
         QCTDD08407086 = True,
         QCTDD08517960 = True,
@@ -854,6 +855,8 @@ a7xx_gen2 = GPUProps(
         has_64b_image_atomics = True,
         has_implicit_fragface_fragcoord_ij_linear = True,
         has_resbase = True,
+        has_fsr_attachment_tile_mode = True,
+        has_subpass_fence = True,
 
         QCTDD08049535 = True,
         QCTDD08901551 = True,
@@ -890,6 +893,8 @@ a7xx_gen3 = GPUProps(
         max_draw_states = 64,
         has_64b_image_atomics = True,
         has_implicit_fragface_fragcoord_ij_linear = True,
+        has_fsr_attachment_tile_mode = True,
+        has_subpass_fence = True,
         subpass_fence_cleans_resolve = True,
 
         QCTDD08901551 = False,
@@ -1429,6 +1434,7 @@ a8xx_base = GPUProps(
         reg_size_vec4 = 96,
         supports_double_threadsize = False,
         has_dual_wave_dispatch = True,
+        has_fs_wave_pair_mode = True,
         round_robin_errata = False,
         max_texel_buffer_range_elements = (1 << 29) - 1,
         max_storage_buffer_range_bytes = (1 << 31) - 1,
@@ -1614,6 +1620,8 @@ add_gpus([
         cs_shared_mem_size = 32 * 1024,
         wave_granularity = 2,
         fibers_per_sp = 64 * 2 * 32,
+        max_waves = 32,
+        max_wg_waves = 16,
         raw_magic_regs = a8xx_base_raw_magic_regs,
     ))
 
@@ -1634,6 +1642,8 @@ add_gpus([
         cs_shared_mem_size = 32 * 1024,
         wave_granularity = 2,
         fibers_per_sp = 64 * 2 * 32,
+        max_waves = 32,
+        max_wg_waves = 16,
         raw_magic_regs = a8xx_base_raw_magic_regs,
     ))
 
@@ -1655,6 +1665,8 @@ add_gpus([
         cs_shared_mem_size = 32 * 1024,
         wave_granularity = 2,
         fibers_per_sp = 64 * 2 * 32,
+        max_waves = 32,
+        max_wg_waves = 16,
         raw_magic_regs = a8xx_base_raw_magic_regs,
     ))
 

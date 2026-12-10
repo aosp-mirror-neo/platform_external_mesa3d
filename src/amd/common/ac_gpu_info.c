@@ -248,7 +248,7 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
 {
    /* We use ac_compiler_info for shader cache keys, so make sure there is no padding. */
    STATIC_ASSERT(sizeof(enum amd_gfx_level) == 4);
-   STATIC_ASSERT(sizeof(struct ac_compiler_info) == 60);
+   STATIC_ASSERT(sizeof(struct ac_compiler_info) == 56);
 
    struct ac_compiler_info *out = &info->compiler_info;
 
@@ -318,14 +318,6 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
    out->max_vgpr_alloc = 256;
 
    out->num_simd_per_compute_unit = info->gfx_level >= GFX10 ? 2 : 4;
-
-   /* LDS is 64KB per CU (4 SIMDs on GFX6-9, which is 16KB per SIMD).
-    *
-    * GFX10+: LDS is 128KB in WGP mode, but a workgroup can only use up to 64KB.
-    * GFX7+:  Workgroups can use up to 64KB.
-    * GFX6:   There is 64KB LDS per CU, but a workgroup can only use up to 32KB.
-    */
-   out->lds_size_per_workgroup = info->gfx_level >= GFX7 ? 64 * 1024 : 32 * 1024;
 
    out->hs_offchip_workgroup_dw_size = info->hs_offchip_workgroup_dw_size;
 
@@ -1347,7 +1339,7 @@ void ac_fill_hw_info(struct radeon_info *info, const struct drm_amdgpu_info_devi
 
          for (unsigned se = 0; se < info->max_se; se++) {
             if (!(BITFIELD_BIT(se) & enabled_se_mask))
-               info->enabled_rb_mask &= ~(BITFIELD_MASK(num_rb_per_se) << (se * num_rb_per_se));
+               info->enabled_rb_mask &= ~BITFIELD64_RANGE(se * num_rb_per_se, num_rb_per_se);
          }
       }
    } else {
@@ -1770,8 +1762,6 @@ ac_query_gpu_info(int fd, void *dev_p, struct radeon_info *info,
    }
 
    if (info->gfx_level >= GFX11) {
-      unsigned num_prim_exports = 0, num_pos_exports = 0;
-
       if (info->gfx_level >= GFX12) {
          /* Navi48 results:
           *
@@ -1788,8 +1778,6 @@ ac_query_gpu_info(int fd, void *dev_p, struct radeon_info *info,
           * - 1900 is the best for >=6 varyings.
           */
          info->attribute_ring_size_per_se = 1400 * 1024;
-         num_prim_exports = 16368; /* also includes gs_alloc_req */
-         num_pos_exports = 16384;
       } else if (info->l3_cache_size_mb) {
          info->attribute_ring_size_per_se = 1400 * 1024;
       } else {
@@ -1805,9 +1793,24 @@ ac_query_gpu_info(int fd, void *dev_p, struct radeon_info *info,
       info->attribute_ring_size_per_se = align(info->attribute_ring_size_per_se, 64 * 1024);
       assert(info->attribute_ring_size_per_se * info->max_se <= 16 * 1024 * 1024);
 
+      unsigned num_prim_exports = 0, num_pos_exports = 0;
+
+      if (info->gfx_level >= GFX13) {
+         num_prim_exports = 2047; /* also includes gs_alloc_req */
+         num_pos_exports = 16383;
+         info->pos_prim_ring_unit_size = 256;
+      } else if (info->gfx_level >= GFX12) {
+         num_prim_exports = 2046; /* also includes gs_alloc_req */
+         num_pos_exports = 8192;
+         assert(num_pos_exports % 2 == 0); /* must be even for 64B alignment on GFX12 */
+         assert(num_prim_exports % 2 == 0); /* must be even for 64B alignment on GFX12 */
+         info->pos_prim_ring_unit_size = 32;
+      }
+
       /* Compute the pos and prim ring sizes and offsets. */
-      info->pos_ring_size_per_se = align(num_pos_exports * 16, 32);
-      info->prim_ring_size_per_se = align(num_prim_exports * 4, 32);
+      info->pos_ring_size_per_se = num_pos_exports * info->pos_prim_ring_unit_size;
+      info->prim_ring_size_per_se = num_prim_exports * info->pos_prim_ring_unit_size;
+
       assert(info->gfx_level >= GFX12 ||
              (!info->pos_ring_size_per_se && !info->prim_ring_size_per_se));
 
@@ -2229,7 +2232,8 @@ void ac_print_gpu_info(FILE *f, const struct radeon_info *info, int fd)
    fprintf(f, "    max_vgpr_alloc = %i\n", info->compiler_info.max_vgpr_alloc);
    fprintf(f, "    wave64_vgpr_alloc_granularity = %i\n",
            info->compiler_info.wave64_vgpr_alloc_granularity);
-   fprintf(f, "    lds_size_per_workgroup = %u\n", info->compiler_info.lds_size_per_workgroup);
+   fprintf(f, "    max_lds_size_per_workgroup = %u\n",
+           ac_get_max_lds_size_per_wg(info->gfx_level, MESA_SHADER_COMPUTE, true));
    fprintf(f, "    has_lds_bank_count_16 = %i\n", info->compiler_info.has_lds_bank_count_16);
    fprintf(f, "    has_sram_ecc_enabled = %i\n", info->compiler_info.has_sram_ecc_enabled);
    fprintf(f, "    has_point_sample_accel = %i\n", info->compiler_info.has_point_sample_accel);

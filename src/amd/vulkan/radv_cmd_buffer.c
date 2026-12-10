@@ -3323,8 +3323,12 @@ radv_emit_ps_epilog_state(struct radv_cmd_buffer *cmd_buffer)
       return;
 
    assert(ps_shader->config.num_shared_vgprs == 0);
-   if (G_00B848_VGPRS(ps_epilog->rsrc1) > G_00B848_VGPRS(ps_shader->config.rsrc1)) {
-      pgm_rsrc1 = (ps_shader->config.rsrc1 & C_00B848_VGPRS) | (ps_epilog->rsrc1 & ~C_00B848_VGPRS);
+   if (pdev->info.gfx_level >= GFX13) {
+      if (G_00B848_VGPRS_GFX13(ps_epilog->rsrc1) > G_00B848_VGPRS_GFX13(ps_shader->config.rsrc1))
+         pgm_rsrc1 = (ps_shader->config.rsrc1 & C_00B848_VGPRS_GFX13) | (ps_epilog->rsrc1 & ~C_00B848_VGPRS_GFX13);
+   } else {
+      if (G_00B848_VGPRS_GFX6(ps_epilog->rsrc1) > G_00B848_VGPRS_GFX6(ps_shader->config.rsrc1))
+         pgm_rsrc1 = (ps_shader->config.rsrc1 & C_00B848_VGPRS_GFX6) | (ps_epilog->rsrc1 & ~C_00B848_VGPRS_GFX6);
    }
 
    const uint32_t epilog_pc_offset = radv_get_user_sgpr_loc(ps_shader, AC_UD_EPILOG_PC);
@@ -4064,7 +4068,9 @@ radv_emit_fragment_shader_state(struct radv_cmd_buffer *cmd_buffer, const struct
       gfx12_begin_context_regs();
       gfx12_opt_set_context_reg(R_028660_SPI_PS_INPUT_ADDR, AC_TRACKED_SPI_PS_INPUT_ADDR, spi_ps_input_addr);
       gfx12_opt_set_context_reg(R_028640_SPI_PS_IN_CONTROL, AC_TRACKED_SPI_PS_IN_CONTROL, spi_ps_in_control);
-      gfx12_opt_set_context_reg(R_028BBC_PA_SC_HISZ_CONTROL, AC_TRACKED_PA_SC_HISZ_CONTROL, pa_sc_hisz_control);
+
+      if (pdev->info.gfx_level < GFX13)
+         gfx12_opt_set_context_reg(R_028BBC_PA_SC_HISZ_CONTROL, AC_TRACKED_PA_SC_HISZ_CONTROL, pa_sc_hisz_control);
       gfx12_end_context_regs();
    } else if (pdev->info.has_set_context_pairs_packed) {
       gfx11_begin_packed_context_regs();
@@ -4163,6 +4169,27 @@ radv_emit_vgt_reuse(struct radv_cmd_buffer *cmd_buffer, const struct radv_vgt_sh
 }
 
 static void
+radv_emit_vgt_shader_config_gfx13(struct radv_cmd_buffer *cmd_buffer, const struct radv_vgt_shader_key *key)
+{
+   ASSERTED const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
+   ASSERTED const struct radv_physical_device *pdev = radv_device_physical(device);
+   assert(pdev->info.compiler_info.has_ngg_passthru_no_msg);
+
+   struct radv_cmd_stream *cs = cmd_buffer->cs;
+   uint32_t stages = 0;
+
+   stages |= S_028A20_GS_EN(key->gs) | S_028A20_GS_FAST_LAUNCH(key->mesh) | S_028A20_GS_W32_EN(key->gs_wave32) |
+             S_028A20_NGG_WAVE_ID_EN(key->ngg_wave_id_en) | S_028A20_PRIMGEN_PASSTHRU_NO_MSG(key->ngg_passthrough);
+
+   if (key->tess)
+      stages |= S_028A20_HS_EN(1) | S_028A20_HS_W32_EN(key->hs_wave32);
+
+   radeon_begin(cs);
+   radeon_opt_set_context_reg(R_028A20_VGT_SHADER_STAGES_EN, AC_TRACKED_VGT_SHADER_STAGES_EN, stages);
+   radeon_end();
+}
+
+static void
 radv_emit_vgt_shader_config_gfx12(struct radv_cmd_buffer *cmd_buffer, const struct radv_vgt_shader_key *key)
 {
    ASSERTED const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
@@ -4242,7 +4269,9 @@ radv_emit_vgt_shader_config(struct radv_cmd_buffer *cmd_buffer, const struct rad
    const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
    const struct radv_physical_device *pdev = radv_device_physical(device);
 
-   if (pdev->info.gfx_level >= GFX12) {
+   if (pdev->info.gfx_level >= GFX13) {
+      radv_emit_vgt_shader_config_gfx13(cmd_buffer, key);
+   } else if (pdev->info.gfx_level == GFX12) {
       radv_emit_vgt_shader_config_gfx12(cmd_buffer, key);
    } else {
       radv_emit_vgt_shader_config_gfx6(cmd_buffer, key);
@@ -4276,7 +4305,10 @@ gfx103_emit_vgt_draw_payload_cntl(struct radv_cmd_buffer *cmd_buffer)
 
    radeon_begin(cs);
 
-   if (pdev->info.gfx_level >= GFX12) {
+   if (pdev->info.gfx_level >= GFX13) {
+      radeon_opt_set_context_reg(R_028A28_VGT_DRAW_PAYLOAD_CNTL, AC_TRACKED_VGT_DRAW_PAYLOAD_CNTL,
+                                 vgt_draw_payload_cntl);
+   } else if (pdev->info.gfx_level >= GFX12) {
       radeon_opt_set_context_reg(R_028AA0_VGT_DRAW_PAYLOAD_CNTL, AC_TRACKED_VGT_DRAW_PAYLOAD_CNTL,
                                  vgt_draw_payload_cntl);
    } else {
@@ -4319,7 +4351,15 @@ radv_emit_override_vrs_state(struct radv_cmd_buffer *cmd_buffer)
       vrs_surface_enable = false;
    }
 
-   if (pdev->info.gfx_level >= GFX11) {
+   if (pdev->info.gfx_level >= GFX13) {
+      radeon_begin(cs);
+      gfx12_begin_context_regs();
+      gfx12_opt_set_context_reg(R_0280A8_DB_VRS_OVERRIDE_CNTL, AC_TRACKED_DB_PA_SC_VRS_OVERRIDE_CNTL,
+                                S_0280A8_VRS_OVERRIDE_RATE_COMBINER_MODE(mode) | S_0280A8_VRS_OVERRIDE_RATE_X(rate_x) |
+                                   S_0280A8_VRS_OVERRIDE_RATE_Y(rate_y));
+      gfx12_end_context_regs();
+      radeon_end();
+   } else if (pdev->info.gfx_level >= GFX11) {
       assert(rate_x <= 1 && rate_y <= 1);
 
       const uint32_t pa_sc_vrs_override_cntl = S_0283D0_VRS_SURFACE_ENABLE(vrs_surface_enable) |
@@ -4420,16 +4460,8 @@ radv_emit_graphics_pipeline(struct radv_cmd_buffer *cmd_buffer)
 {
    struct radv_graphics_pipeline *pipeline = cmd_buffer->state.graphics_pipeline;
    struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
-   struct radv_cmd_stream *cs = cmd_buffer->cs;
 
    radv_emit_graphics_shaders(cmd_buffer);
-
-   if (pipeline->sqtt_shaders_reloc) {
-      /* Emit shaders relocation because RGP requires them to be contiguous in memory. */
-      radv_sqtt_emit_relocated_shaders(cmd_buffer, pipeline);
-
-      radv_cs_add_buffer(device->ws, cs->b, pipeline->sqtt_shaders_reloc->bo);
-   }
 
    if (radv_device_fault_detection_enabled(device))
       radv_save_pipeline(cmd_buffer, &pipeline->base);
@@ -4913,7 +4945,9 @@ radv_emit_rast_samples_state(struct radv_cmd_buffer *cmd_buffer)
    unsigned pa_sc_mode_cntl_1;
    bool walk_align8;
 
-   if (pdev->info.gfx_level >= GFX12) {
+   if (pdev->info.gfx_level >= GFX13) {
+      walk_align8 = true;
+   } else if (pdev->info.gfx_level >= GFX12) {
       const struct radv_rendering_state *render = &cmd_buffer->state.render;
 
       walk_align8 = !render->gfx12_has_hiz && !cmd_buffer->state.uses_vrs_attachment;
@@ -4955,6 +4989,29 @@ radv_emit_rast_samples_state(struct radv_cmd_buffer *cmd_buffer)
       radeon_opt_set_context_reg(R_0286E0_SPI_BARYC_CNTL, AC_TRACKED_SPI_BARYC_CNTL, spi_baryc_cntl);
       radeon_opt_set_context_reg(R_028A4C_PA_SC_MODE_CNTL_1, AC_TRACKED_PA_SC_MODE_CNTL_1, pa_sc_mode_cntl_1);
    }
+   radeon_end();
+}
+
+static void
+radv_gfx13_emit_fb_color_state(struct radv_cmd_buffer *cmd_buffer, int index, const struct radv_color_buffer_info *cb)
+{
+   struct radv_cmd_stream *cs = cmd_buffer->cs;
+
+   radeon_begin(cs);
+   gfx12_begin_context_regs();
+   gfx12_set_context_reg(R_028C60_CB_COLOR0_BASE + index * 0x3C, cb->ac.cb_color_base);
+   gfx12_set_context_reg(R_02885C_CB_COLOR0_VIEW + index * 0x18, cb->ac.cb_color_view);
+   gfx12_set_context_reg(R_028860_CB_COLOR0_VIEW2 + index * 0x18, cb->ac.cb_color_view2);
+   gfx12_set_context_reg(R_028864_CB_COLOR0_ATTRIB + index * 0x18, cb->ac.cb_color_attrib);
+   gfx12_set_context_reg(R_028870_CB_COLOR0_FDCC_CONTROL + index * 0x18, cb->ac.cb_dcc_control);
+   gfx12_set_context_reg(R_028868_CB_COLOR0_ATTRIB2 + index * 0x18, cb->ac.cb_color_attrib2);
+   gfx12_set_context_reg(R_02886C_CB_COLOR0_ATTRIB3 + index * 0x18, cb->ac.cb_color_attrib3);
+   gfx12_set_context_reg(R_028E40_CB_COLOR0_BASE_EXT + index * 4, S_028E40_BASE_256B(cb->ac.cb_color_base >> 32));
+   gfx12_set_context_reg(R_028F20_CB_COLOR0_INFO + index * 4, cb->ac.cb_color_info);
+   gfx12_set_context_reg(R_028C84_CB_COLOR0_FMASK + index * 0x3C, cb->ac.cb_color_fmask);
+   gfx12_set_context_reg(R_028E80_CB_COLOR0_FMASK_BASE_EXT + index * 4,
+                         S_028E80_BASE_256B(cb->ac.cb_color_fmask >> 32));
+   gfx12_end_context_regs();
    radeon_end();
 }
 
@@ -5192,6 +5249,8 @@ radv_cmd_buffer_get_vrs_image(struct radv_cmd_buffer *cmd_buffer)
 static void
 radv_gfx12_emit_fb_ds_state(struct radv_cmd_buffer *cmd_buffer, const struct radv_ds_buffer_info *ds)
 {
+   struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
+   const struct radv_physical_device *pdev = radv_device_physical(device);
    struct radv_cmd_stream *cs = cmd_buffer->cs;
 
    radeon_begin(cs);
@@ -5210,14 +5269,21 @@ radv_gfx12_emit_fb_ds_state(struct radv_cmd_buffer *cmd_buffer, const struct rad
    gfx12_set_context_reg(R_028034_DB_STENCIL_READ_BASE_HI, S_028034_BASE_HI(ds->ac.db_stencil_base >> 32));
    gfx12_set_context_reg(R_028038_DB_STENCIL_WRITE_BASE, ds->ac.db_stencil_base);
    gfx12_set_context_reg(R_02803C_DB_STENCIL_WRITE_BASE_HI, S_02803C_BASE_HI(ds->ac.db_stencil_base >> 32));
-   gfx12_set_context_reg(R_028B94_PA_SC_HIZ_INFO, ds->ac.u.gfx12.hiz_info);
 
-   if (ds->ac.u.gfx12.hiz_info) {
-      gfx12_set_context_reg(R_028B9C_PA_SC_HIZ_BASE, ds->ac.u.gfx12.hiz_base);
-      gfx12_set_context_reg(R_028BA0_PA_SC_HIZ_BASE_EXT, S_028BA0_BASE_256B(ds->ac.u.gfx12.hiz_base >> 32));
-      gfx12_set_context_reg(R_028BA4_PA_SC_HIZ_SIZE_XY, ds->ac.u.gfx12.hiz_size_xy);
+   if (pdev->info.gfx_level >= GFX13) {
+      gfx12_set_context_reg(R_028098_DB_HTILE_DATA_BASE, ds->ac.u.gfx13.db_htile_data_base);
+      gfx12_set_context_reg(R_02809C_DB_HTILE_DATA_BASE_HI,
+                            S_02809C_BASE_HI(ds->ac.u.gfx13.db_htile_data_base >> 32));
+      gfx12_set_context_reg(R_028ABC_DB_HTILE_SURFACE, ds->ac.u.gfx13.db_htile_surface);
+   } else {
+      gfx12_set_context_reg(R_028B94_PA_SC_HIZ_INFO, ds->ac.u.gfx12.hiz_info);
+
+      if (ds->ac.u.gfx12.hiz_info) {
+         gfx12_set_context_reg(R_028B9C_PA_SC_HIZ_BASE, ds->ac.u.gfx12.hiz_base);
+         gfx12_set_context_reg(R_028BA0_PA_SC_HIZ_BASE_EXT, S_028BA0_BASE_256B(ds->ac.u.gfx12.hiz_base >> 32));
+         gfx12_set_context_reg(R_028BA4_PA_SC_HIZ_SIZE_XY, ds->ac.u.gfx12.hiz_size_xy);
+      }
    }
-
    gfx12_end_context_regs();
    radeon_end();
 }
@@ -5386,13 +5452,17 @@ static void
 radv_gfx12_emit_null_ds_state(struct radv_cmd_buffer *cmd_buffer)
 {
    struct radv_cmd_stream *cs = cmd_buffer->cs;
+   struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
+   const struct radv_physical_device *pdev = radv_device_physical(device);
+   const enum amd_gfx_level gfx_level = pdev->info.gfx_level;
 
    radeon_begin(cs);
    gfx12_begin_context_regs();
    gfx12_set_context_reg(R_028018_DB_Z_INFO, S_028018_FORMAT(V_028018_Z_INVALID));
    gfx12_set_context_reg(R_02801C_DB_STENCIL_INFO,
                          S_02801C_FORMAT(V_02801C_STENCIL_INVALID) | S_02801C_TILE_STENCIL_DISABLE(1));
-   gfx12_set_context_reg(R_028B94_PA_SC_HIZ_INFO, S_028B94_SURFACE_ENABLE(0));
+   if (gfx_level < GFX13)
+      gfx12_set_context_reg(R_028B94_PA_SC_HIZ_INFO, S_028B94_SURFACE_ENABLE(0));
    gfx12_opt_set_context_reg(R_028010_DB_RENDER_OVERRIDE2, AC_TRACKED_DB_RENDER_OVERRIDE2,
                              S_028010_CENTROID_COMPUTATION_MODE(1));
    gfx12_end_context_regs();
@@ -5997,7 +6067,8 @@ radv_emit_framebuffer_state(struct radv_cmd_buffer *cmd_buffer)
    struct radv_rendering_state *render = &cmd_buffer->state.render;
    struct radv_cmd_stream *cs = cmd_buffer->cs;
    int i;
-   unsigned color_invalid = pdev->info.gfx_level >= GFX12   ? S_028EC0_FORMAT(V_028EC0_COLOR_INVALID)
+   unsigned color_invalid = pdev->info.gfx_level >= GFX13   ? S_028F20_FORMAT(V_028F20_COLOR_INVALID)
+                            : pdev->info.gfx_level >= GFX12 ? S_028EC0_FORMAT(V_028EC0_COLOR_INVALID)
                             : pdev->info.gfx_level >= GFX11 ? S_028C70_FORMAT_GFX11(V_028C70_COLOR_INVALID)
                                                             : S_028C70_FORMAT_GFX6(V_028C70_COLOR_INVALID);
 
@@ -6007,7 +6078,9 @@ radv_emit_framebuffer_state(struct radv_cmd_buffer *cmd_buffer)
       struct radv_image_view *iview = render->color_att[i].iview;
       if (!iview) {
          radeon_begin(cs);
-         if (pdev->info.gfx_level >= GFX12) {
+         if (pdev->info.gfx_level >= GFX13) {
+            radeon_set_context_reg(R_028F20_CB_COLOR0_INFO + i * 4, color_invalid);
+         } else if (pdev->info.gfx_level >= GFX12) {
             radeon_set_context_reg(R_028EC0_CB_COLOR0_INFO + i * 4, color_invalid);
          } else {
             radeon_set_context_reg(R_028C70_CB_COLOR0_INFO + i * 0x3C, color_invalid);
@@ -6032,7 +6105,9 @@ radv_emit_framebuffer_state(struct radv_cmd_buffer *cmd_buffer)
          radv_cs_add_buffer(device->ws, cs->b, iview->image->bindings[plane_id].bo);
       }
 
-      if (pdev->info.gfx_level >= GFX12) {
+      if (pdev->info.gfx_level >= GFX13) {
+         radv_gfx13_emit_fb_color_state(cmd_buffer, i, &render->color_att[i].cb);
+      } else if (pdev->info.gfx_level >= GFX12) {
          radv_gfx12_emit_fb_color_state(cmd_buffer, i, &render->color_att[i].cb);
       } else if (pdev->info.gfx_level >= GFX11) {
          radv_gfx11_emit_fb_color_state(cmd_buffer, i, &render->color_att[i].cb, iview, layout);
@@ -6046,7 +6121,10 @@ radv_emit_framebuffer_state(struct radv_cmd_buffer *cmd_buffer)
    /* When there are no color outputs, always set the first color output as 32_R for RB+ depth-only. */
    if (pdev->info.rbplus_allowed && render->color_att_count == 0) {
       radeon_begin(cmd_buffer->cs);
-      if (pdev->info.gfx_level >= GFX12) {
+      if (pdev->info.gfx_level >= GFX13) {
+         radeon_set_context_reg(R_028F20_CB_COLOR0_INFO + i * 4,
+                                S_028F20_FORMAT(V_028F20_COLOR_32) | S_028F20_NUMBER_TYPE(V_028F20_NUMBER_FLOAT));
+      } else if (pdev->info.gfx_level >= GFX12) {
          radeon_set_context_reg(R_028EC0_CB_COLOR0_INFO + i * 4,
                                 S_028EC0_FORMAT(V_028EC0_COLOR_32) | S_028EC0_NUMBER_TYPE(V_028C70_NUMBER_FLOAT));
       } else {
@@ -6061,7 +6139,9 @@ radv_emit_framebuffer_state(struct radv_cmd_buffer *cmd_buffer)
 
    for (; i < cmd_buffer->state.last_subpass_color_count; i++) {
       radeon_begin(cs);
-      if (pdev->info.gfx_level >= GFX12) {
+      if (pdev->info.gfx_level >= GFX13) {
+         radeon_set_context_reg(R_028F20_CB_COLOR0_INFO + i * 4, color_invalid);
+      } else if (pdev->info.gfx_level >= GFX12) {
          radeon_set_context_reg(R_028EC0_CB_COLOR0_INFO + i * 4, color_invalid);
       } else {
          radeon_set_context_reg(R_028C70_CB_COLOR0_INFO + i * 0x3C, color_invalid);
@@ -6150,7 +6230,7 @@ radv_emit_framebuffer_state(struct radv_cmd_buffer *cmd_buffer)
       radv_gfx6_emit_null_ds_state(cmd_buffer);
    }
 
-   if (pdev->info.gfx_level >= GFX11)
+   if (pdev->info.gfx_level >= GFX11 && pdev->info.gfx_level < GFX13)
       radv_gfx11_emit_vrs_surface(cmd_buffer);
 
    assert(cs->b->cdw <= cdw_max);
@@ -6400,15 +6480,18 @@ radv_emit_occlusion_query_state(struct radv_cmd_buffer *cmd_buffer)
    const enum amd_gfx_level gfx_level = pdev->info.gfx_level;
    const bool enable_occlusion_queries =
       cmd_buffer->state.active_occlusion_queries || cmd_buffer->state.inherited_occlusion_queries;
-   uint32_t db_count_control;
+   uint32_t db_count_control, pa_sc_hisz_render_override;
 
    if (!enable_occlusion_queries) {
       db_count_control = S_028004_ZPASS_INCREMENT_DISABLE(gfx_level < GFX11);
+      pa_sc_hisz_render_override = S_028BC0_DISABLE_TILE_RATE_TILES(0);
    } else {
+      const bool precise_occlusion_queries =
+         cmd_buffer->state.perfect_occlusion_queries_enabled ||
+         (cmd_buffer->state.inherited_query_control_flags & VK_QUERY_CONTROL_PRECISE_BIT);
       const bool disable_conservative_zpass_counts =
-         gfx_level >= GFX11 ||
-         (gfx_level >= GFX10 && (cmd_buffer->state.perfect_occlusion_queries_enabled ||
-                                 cmd_buffer->state.inherited_query_control_flags & VK_QUERY_CONTROL_PRECISE_BIT));
+         gfx_level >= GFX11 || (gfx_level >= GFX10 && precise_occlusion_queries);
+      const uint32_t rasterization_samples = cmd_buffer->state.num_rast_samples;
 
       if (gfx_level >= GFX7) {
          /* Always enable PERFECT_ZPASS_COUNTS due to issues with partially
@@ -6421,8 +6504,14 @@ radv_emit_occlusion_query_state(struct radv_cmd_buffer *cmd_buffer)
          db_count_control = S_028004_PERFECT_ZPASS_COUNTS(1);
       }
 
-      if (gfx_level < GFX12) {
-         const uint32_t rasterization_samples = cmd_buffer->state.num_rast_samples;
+      if (gfx_level >= GFX12) {
+         /* GFX12 seems to have a bug with precise occlusion queries, HiZ and MSAA because it
+          * undercounts.
+          */
+         const bool disable_tile_rate_tiles = pdev->use_hiz && precise_occlusion_queries && rasterization_samples > 1;
+
+         pa_sc_hisz_render_override = S_028BC0_DISABLE_TILE_RATE_TILES(disable_tile_rate_tiles);
+      } else {
          const uint32_t sample_rate = util_logbase2(rasterization_samples);
 
          db_count_control |= S_028004_SAMPLE_RATE(sample_rate);
@@ -6433,6 +6522,8 @@ radv_emit_occlusion_query_state(struct radv_cmd_buffer *cmd_buffer)
 
    if (pdev->info.gfx_level >= GFX12) {
       radeon_opt_set_context_reg(R_028060_DB_COUNT_CONTROL, AC_TRACKED_DB_COUNT_CONTROL, db_count_control);
+      radeon_opt_set_context_reg(R_028BC0_PA_SC_HISZ_RENDER_OVERRIDE, AC_TRACKED_PA_SC_HISZ_RENDER_OVERRIDE,
+                                 pa_sc_hisz_render_override);
    } else {
       radeon_opt_set_context_reg(R_028004_DB_COUNT_CONTROL, AC_TRACKED_DB_COUNT_CONTROL, db_count_control);
    }
@@ -6595,8 +6686,13 @@ emit_prolog_regs(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
    if (chip < GFX10 && G_00B228_SGPRS(prolog->rsrc1) > G_00B228_SGPRS(rsrc1))
       rsrc1 = (rsrc1 & C_00B228_SGPRS) | (prolog->rsrc1 & ~C_00B228_SGPRS);
 
-   if (G_00B848_VGPRS(prolog->rsrc1) > G_00B848_VGPRS(rsrc1))
-      rsrc1 = (rsrc1 & C_00B848_VGPRS) | (prolog->rsrc1 & ~C_00B848_VGPRS);
+   if (pdev->info.gfx_level >= GFX13) {
+      if (G_00B848_VGPRS_GFX13(prolog->rsrc1) > G_00B848_VGPRS_GFX13(rsrc1))
+         rsrc1 = (rsrc1 & C_00B848_VGPRS_GFX13) | (prolog->rsrc1 & ~C_00B848_VGPRS_GFX13);
+   } else {
+      if (G_00B848_VGPRS_GFX6(prolog->rsrc1) > G_00B848_VGPRS_GFX6(rsrc1))
+         rsrc1 = (rsrc1 & C_00B848_VGPRS_GFX6) | (prolog->rsrc1 & ~C_00B848_VGPRS_GFX6);
+   }
 
    radeon_begin(cs);
    if (pdev->info.gfx_level >= GFX12) {
@@ -6707,6 +6803,9 @@ radv_emit_vs_prolog_state(struct radv_cmd_buffer *cmd_buffer)
 
    cmd_buffer->state.emitted_vs_prolog = prolog;
 
+   if (device->sqtt.bo)
+      radv_describe_bind_shader_part(cmd_buffer, prolog);
+
    if (radv_device_fault_detection_enabled(device))
       radv_save_vs_prolog(cmd_buffer, prolog);
 }
@@ -6776,7 +6875,11 @@ radv_emit_tess_domain_origin_state(struct radv_cmd_buffer *cmd_buffer)
                            S_028B6C_DISTRIBUTION_MODE(pdev->tess_distribution_mode);
 
    radeon_begin(cmd_buffer->cs);
-   if (pdev->info.gfx_level >= GFX12) {
+   if (pdev->info.gfx_level >= GFX13) {
+      vgt_tf_param |= S_028A2C_TEMPORAL(gfx12_load_regular_temporal);
+
+      radeon_opt_set_context_reg(R_028A2C_VGT_TF_PARAM, AC_TRACKED_VGT_TF_PARAM, vgt_tf_param);
+   } else if (pdev->info.gfx_level >= GFX12) {
       vgt_tf_param |= S_028AA4_TEMPORAL(gfx12_load_last_use_discard);
 
       radeon_opt_set_context_reg(R_028AA4_VGT_TF_PARAM, AC_TRACKED_VGT_TF_PARAM, vgt_tf_param);
@@ -6814,10 +6917,9 @@ lookup_ps_epilog(struct radv_cmd_buffer *cmd_buffer)
 
       state.color_attachment_formats[i] = render->color_att[i].format;
 
-      const uint32_t blend_src1_alpha =
-         pdev->info.gfx_level >= GFX11 ? V_028780_BLEND_SRC1_ALPHA_GFX11 : V_028780_BLEND_SRC1_ALPHA_GFX6;
+      const uint32_t blend_src1_alpha = radv_translate_blend_factor(pdev->info.gfx_level, VK_BLEND_FACTOR_SRC1_ALPHA);
       const uint32_t blend_inv_src1_alpha =
-         pdev->info.gfx_level >= GFX11 ? V_028780_BLEND_INV_SRC1_ALPHA_GFX11 : V_028780_BLEND_INV_SRC1_ALPHA_GFX6;
+         radv_translate_blend_factor(pdev->info.gfx_level, VK_BLEND_FACTOR_ONE_MINUS_SRC1_ALPHA);
 
       if (src_blend == V_028780_BLEND_SRC_ALPHA || src_blend == V_028780_BLEND_ONE_MINUS_SRC_ALPHA ||
           src_blend == V_028780_BLEND_SRC_ALPHA_SATURATE || src_blend == blend_src1_alpha ||
@@ -9565,6 +9667,9 @@ radv_bind_ps_epilog(struct radv_cmd_buffer *cmd_buffer)
    assert(cmd_buffer->state.custom_blend_mode == 0);
    radv_bind_fragment_output_state(cmd_buffer, ps, ps_epilog, 0);
 
+   if (device->sqtt.bo)
+      radv_describe_bind_shader_part(cmd_buffer, ps_epilog);
+
    if (cmd_buffer->state.ps_epilog == ps_epilog)
       return;
 
@@ -10851,6 +10956,88 @@ get_rendering_attachment_flags(const VkRenderingInfo *rendering_info, const VkRe
    return flags;
 }
 
+/* Memory shared by the MSRTSS transient images of an attachment across suspended and resumed render passes, which
+ * can be in different command buffers.
+ */
+struct radv_msrtss_transient_memory {
+   const struct radv_image_view *iview_ss;
+   VkDeviceSize size;
+   VkDeviceMemory memory;
+   uint32_t refcount;
+};
+
+static VkResult
+radv_get_msrtss_transient_memory(struct radv_device *device, const struct radv_image_view *iview_ss,
+                                 const VkMemoryAllocateInfo *info, struct radv_msrtss_transient *t)
+{
+   struct util_dynarray *shared = &device->meta_state.msrtss_transient_memory;
+   struct radv_msrtss_transient_memory *m = NULL;
+   VkResult result = VK_SUCCESS;
+
+   mtx_lock(&device->meta_state.mtx);
+
+   util_dynarray_foreach (shared, struct radv_msrtss_transient_memory *, it) {
+      if ((*it)->iview_ss == iview_ss && (*it)->size == info->allocationSize) {
+         m = *it;
+         break;
+      }
+   }
+
+   if (!m) {
+      struct radv_msrtss_transient_memory **slot = NULL;
+
+      m = calloc(1, sizeof(*m));
+      result =
+         m ? radv_alloc_memory(device, info, &device->meta_state.alloc, &m->memory, true) : VK_ERROR_OUT_OF_HOST_MEMORY;
+      if (result == VK_SUCCESS) {
+         slot = util_dynarray_grow(shared, struct radv_msrtss_transient_memory *, 1);
+         if (!slot) {
+            radv_FreeMemory(radv_device_to_handle(device), m->memory, &device->meta_state.alloc);
+            result = VK_ERROR_OUT_OF_HOST_MEMORY;
+         }
+      }
+
+      if (result == VK_SUCCESS) {
+         m->iview_ss = iview_ss;
+         m->size = info->allocationSize;
+         *slot = m;
+      } else {
+         free(m);
+         m = NULL;
+      }
+   }
+
+   if (m) {
+      m->refcount++;
+      t->shared_memory = m;
+      t->memory = m->memory;
+   }
+
+   mtx_unlock(&device->meta_state.mtx);
+
+   return result;
+}
+
+static void
+radv_put_msrtss_transient_memory(struct radv_device *device, struct radv_msrtss_transient_memory *m)
+{
+   struct util_dynarray *shared = &device->meta_state.msrtss_transient_memory;
+
+   mtx_lock(&device->meta_state.mtx);
+   const bool last = --m->refcount == 0;
+   if (last) {
+      util_dynarray_delete_unordered(shared, struct radv_msrtss_transient_memory *, m);
+      if (!util_dynarray_num_elements(shared, struct radv_msrtss_transient_memory *))
+         util_dynarray_fini(shared);
+   }
+   mtx_unlock(&device->meta_state.mtx);
+
+   if (last) {
+      radv_FreeMemory(radv_device_to_handle(device), m->memory, &device->meta_state.alloc);
+      free(m);
+   }
+}
+
 static void
 radv_destroy_msrtss_transient(struct radv_cmd_buffer *cmd_buffer, struct radv_msrtss_transient *t)
 {
@@ -10860,7 +11047,10 @@ radv_destroy_msrtss_transient(struct radv_cmd_buffer *cmd_buffer, struct radv_ms
 
    radv_DestroyImageView(_device, t->iview, alloc);
    radv_DestroyImage(_device, t->image, alloc);
-   radv_FreeMemory(_device, t->memory, alloc);
+   if (t->shared_memory)
+      radv_put_msrtss_transient_memory(device, t->shared_memory);
+   else
+      radv_FreeMemory(_device, t->memory, alloc);
 
    list_del(&t->link);
    free(t);
@@ -10875,12 +11065,16 @@ radv_destroy_msrtss_transients(struct radv_cmd_buffer *cmd_buffer)
 
 static struct radv_image_view *
 radv_create_msrtss_transient_image_view(struct radv_cmd_buffer *cmd_buffer, struct radv_image_view *orig,
-                                        VkImageLayout dst_layout, VkSampleCountFlagBits samples)
+                                        VkImageLayout dst_layout, VkSampleCountFlagBits samples, VkRenderingFlags flags)
 {
    struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
    VkDevice _device = radv_device_to_handle(device);
    const VkAllocationCallbacks *alloc = &device->meta_state.alloc;
    struct radv_image *src_image = orig->image;
+   const bool continues_render_pass = cmd_buffer->vk.level == VK_COMMAND_BUFFER_LEVEL_SECONDARY &&
+                                      (cmd_buffer->usage_flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT);
+   /* Continuing secondaries render to the primary's transient images, so theirs are never shared. */
+   const bool shared = !continues_render_pass && (flags & (VK_RENDERING_SUSPENDING_BIT | VK_RENDERING_RESUMING_BIT));
    VkResult result;
 
    /* MSRTSS only supports 2D images. Multisampled images have a single mip level, so the transient
@@ -10905,7 +11099,9 @@ radv_create_msrtss_transient_image_view(struct radv_cmd_buffer *cmd_buffer, stru
       .samples = samples,
       .tiling = VK_IMAGE_TILING_OPTIMAL,
       .usage = orig->vk.usage,
-      .flags = src_image->vk.create_flags & ~VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT,
+      /* Images sharing memory must have the same layout, so they can't get different tile swizzles. */
+      .flags = (src_image->vk.create_flags & ~VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT) |
+               (shared ? VK_IMAGE_CREATE_ALIAS_BIT : 0),
       .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
       .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
    };
@@ -10937,7 +11133,10 @@ radv_create_msrtss_transient_image_view(struct radv_cmd_buffer *cmd_buffer, stru
       .allocationSize = reqs.memoryRequirements.size,
       .memoryTypeIndex = mem_type_index,
    };
-   result = radv_alloc_memory(device, &alloc_info, alloc, &t->memory, true);
+   if (shared)
+      result = radv_get_msrtss_transient_memory(device, orig, &alloc_info, t);
+   else
+      result = radv_alloc_memory(device, &alloc_info, alloc, &t->memory, true);
    if (result != VK_SUCCESS)
       goto fail;
 
@@ -10975,6 +11174,10 @@ radv_create_msrtss_transient_image_view(struct radv_cmd_buffer *cmd_buffer, stru
 
    struct radv_image_view *transient_iview = radv_image_view_from_handle(t->iview);
 
+   /* Resumed render passes continue rendering to the transient images of the suspended ones. */
+   if (shared && (flags & VK_RENDERING_RESUMING_BIT))
+      return transient_iview;
+
    /* This transient image is driver-internal and is bound directly as a rendering attachment
     * without the application ever transitioning it out of VK_IMAGE_LAYOUT_UNDEFINED. Its
     * compression metadata (DCC/FMASK/CMASK for color, HTILE for depth/stencil) would therefore
@@ -11010,14 +11213,7 @@ radv_attachment_needs_msrtss_replicate(const VkRenderingAttachmentInfo *att_info
    if (!att_info || att_info->imageView == VK_NULL_HANDLE || !should_enable_msrtss(true, att_info))
       return false;
 
-   /* Suspending resolves MSRTSS images, so they must hold the contents of attachments that
-    * are preserved when not written.
-    */
-   const bool preserved =
-      att_info->loadOp == VK_ATTACHMENT_LOAD_OP_NONE && att_info->storeOp == VK_ATTACHMENT_STORE_OP_NONE;
-
-   return (flags & VK_RENDERING_RESUMING_BIT) || att_info->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD ||
-          ((flags & VK_RENDERING_SUSPENDING_BIT) && preserved);
+   return !(flags & VK_RENDERING_RESUMING_BIT) && att_info->loadOp == VK_ATTACHMENT_LOAD_OP_LOAD;
 }
 
 static void
@@ -11154,7 +11350,7 @@ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRend
       if (should_enable_msrtss(msrtss, att_info)) {
          iview_ss = iview;
          iview = radv_create_msrtss_transient_image_view(cmd_buffer, iview, get_image_layout(att_info),
-                                                         msrtss_info->rasterizationSamples);
+                                                         msrtss_info->rasterizationSamples, pRenderingInfo->flags);
          if (!iview)
             return;
       }
@@ -11239,7 +11435,7 @@ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRend
             struct radv_image_view *iview_ss = d_iview;
 
             d_iview = radv_create_msrtss_transient_image_view(cmd_buffer, d_iview, get_image_layout(d_att_info),
-                                                              msrtss_info->rasterizationSamples);
+                                                              msrtss_info->rasterizationSamples, pRenderingInfo->flags);
             if (!d_iview)
                return;
             d_res_iview = iview_ss;
@@ -11275,8 +11471,9 @@ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRend
             if (d_iview && d_res_iview == s_iview)
                s_iview = d_iview;
             else
-               s_iview = radv_create_msrtss_transient_image_view(cmd_buffer, s_iview, get_image_layout(s_att_info),
-                                                                 msrtss_info->rasterizationSamples);
+               s_iview =
+                  radv_create_msrtss_transient_image_view(cmd_buffer, s_iview, get_image_layout(s_att_info),
+                                                          msrtss_info->rasterizationSamples, pRenderingInfo->flags);
             if (!s_iview)
                return;
             s_res_iview = iview_ss;
@@ -11416,9 +11613,7 @@ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRend
    if (cmd_buffer->vk.render_pass)
       radv_describe_barrier_end(cmd_buffer);
 
-   /* MSRTSS images are resolved when a render pass instance is suspended and reloaded from the
-    * single-sampled attachments when it is resumed, like an implicit split of the subpass.
-    */
+   /* Resumed MSRTSS images aren't reloaded: their memory is shared with the suspended render pass instance. */
    if (msrtss && !continues_render_pass)
       radv_cmd_buffer_replicate_msrtss_rendering(cmd_buffer, pRenderingInfo, color_att, &ds_att);
 
@@ -11470,9 +11665,7 @@ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRend
    for (uint32_t i = 0; i < pRenderingInfo->colorAttachmentCount; i++)
       has_msrtss |= color_att[i].msrtss;
 
-   /* Resumed MSRTSS attachments get new images and are replicated with meta, so the
-    * render area and framebuffer state must be emitted again.
-    */
+   /* Resumed MSRTSS attachments get new images, so the render area and framebuffer state must be emitted again. */
    if (resuming && !has_msrtss)
       return;
 
@@ -11525,7 +11718,6 @@ static void
 radv_cmd_buffer_end_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRenderingEndInfoKHR *pRenderingEndInfo)
 {
    const struct radv_rendering_state *render = &cmd_buffer->state.render;
-   const bool suspending = render->flags & VK_RENDERING_SUSPENDING_BIT;
    bool need_resolve = false;
 
    radv_mark_noncoherent_rb(cmd_buffer);
@@ -11535,11 +11727,7 @@ radv_cmd_buffer_end_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRender
    for (uint32_t i = 0; i < render->color_att_count; i++) {
       VkResolveModeFlagBits resolve_mode = render->color_att[i].resolve_mode;
 
-      if (suspending) {
-         /* Only MSRTSS images are resolved when suspending, see radv_cmd_buffer_begin_rendering(). */
-         if (!render->color_att[i].msrtss)
-            resolve_mode = VK_RESOLVE_MODE_NONE;
-      } else if (render->color_att[i].skip_msrtss_resolve) {
+      if (render->color_att[i].skip_msrtss_resolve) {
          /* From the Vulkan spec, "Multisampled Render To Single-Sampled":
           *
           *    "If storeOp or stencilStoreOp is equal to VK_ATTACHMENT_STORE_OP_STORE, the implicit image is
@@ -11570,9 +11758,6 @@ radv_cmd_buffer_end_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRender
       };
    }
 
-   const bool ds_resolve = !suspending || render->ds_att.msrtss;
-   const bool depth_resolve = ds_resolve && (suspending || !render->ds_att.skip_msrtss_resolve);
-   const bool stencil_resolve = ds_resolve && (suspending || !render->ds_att.skip_msrtss_stencil_resolve);
    const VkRenderingAttachmentFlagsInfoKHR depth_att_flags = {
       .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_FLAGS_INFO_KHR,
       .flags = render->ds_att.flags,
@@ -11582,7 +11767,7 @@ radv_cmd_buffer_end_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRender
       .pNext = &depth_att_flags,
       .imageView = radv_image_view_to_handle(render->ds_att.iview),
       .imageLayout = render->ds_att.layout,
-      .resolveMode = depth_resolve ? render->ds_att.resolve_mode : VK_RESOLVE_MODE_NONE,
+      .resolveMode = render->ds_att.skip_msrtss_resolve ? VK_RESOLVE_MODE_NONE : render->ds_att.resolve_mode,
       .resolveImageView = radv_image_view_to_handle(render->ds_att.resolve_iview),
       .resolveImageLayout = render->ds_att.resolve_layout,
 
@@ -11599,7 +11784,8 @@ radv_cmd_buffer_end_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRender
       .pNext = &stencil_att_flags,
       .imageView = radv_image_view_to_handle(render->ds_att.iview),
       .imageLayout = render->ds_att.stencil_layout,
-      .resolveMode = stencil_resolve ? render->ds_att.stencil_resolve_mode : VK_RESOLVE_MODE_NONE,
+      .resolveMode =
+         render->ds_att.skip_msrtss_stencil_resolve ? VK_RESOLVE_MODE_NONE : render->ds_att.stencil_resolve_mode,
       .resolveImageView = radv_image_view_to_handle(render->ds_att.resolve_iview),
       .resolveImageLayout = render->ds_att.stencil_resolve_layout,
    };
@@ -11631,7 +11817,8 @@ radv_cmd_buffer_end_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRender
       .pStencilAttachment = &stencil_att,
    };
 
-   if (render->flags & VK_RENDERING_CUSTOM_RESOLVE_BIT_EXT)
+   /* MSRTSS images aren't resolved when suspending either: the resuming render pass keeps rendering to them. */
+   if (render->flags & (VK_RENDERING_SUSPENDING_BIT | VK_RENDERING_CUSTOM_RESOLVE_BIT_EXT))
       need_resolve = false;
 
    radv_cmd_buffer_reset_rendering(cmd_buffer);
@@ -12023,6 +12210,10 @@ radv_cs_emit_indirect_mesh_draw_packet(struct radv_cmd_buffer *cmd_buffer, uint3
    uint32_t draw_id_reg = !draw_id_enable ? 0 : (base_reg + (xyz_dim_enable ? 12 : 0) - SI_SH_REG_OFFSET) >> 2;
 
    uint32_t mode1_enable = pdev->info.gfx_level < GFX11;
+
+   /* GFX13 requires a non-zero stride for DISPATCH_MESH_INDIRECT_MULTI. */
+   if (pdev->info.gfx_level >= GFX13 && stride == 0)
+      stride = sizeof(VkDrawMeshTasksIndirectCommandEXT);
 
    radeon_begin(cs);
    radeon_emit(PKT3(PKT3_DISPATCH_MESH_INDIRECT_MULTI, 7, predicating) | PKT3_RESET_FILTER_CAM_S(1));
@@ -13816,13 +14007,16 @@ radv_emit_raster_state(struct radv_cmd_buffer *cmd_buffer)
       auto_reset_cntl = 1;
 
    unsigned pa_su_sc_mode_cntl =
-      S_028814_CULL_FRONT(!!(d->vk.rs.cull_mode & VK_CULL_MODE_FRONT_BIT)) |
-      S_028814_CULL_BACK(!!(d->vk.rs.cull_mode & VK_CULL_MODE_BACK_BIT)) | S_028814_FACE(d->vk.rs.front_face) |
-      S_028814_POLY_OFFSET_FRONT_ENABLE(d->vk.rs.depth_bias.enable) |
+      S_028814_FACE(d->vk.rs.front_face) | S_028814_POLY_OFFSET_FRONT_ENABLE(d->vk.rs.depth_bias.enable) |
       S_028814_POLY_OFFSET_BACK_ENABLE(d->vk.rs.depth_bias.enable) |
       S_028814_POLY_MODE(d->vk.rs.polygon_mode != V_028814_X_DRAW_TRIANGLES) |
       S_028814_POLYMODE_FRONT_PTYPE(d->vk.rs.polygon_mode) | S_028814_POLYMODE_BACK_PTYPE(d->vk.rs.polygon_mode) |
       S_028814_PROVOKING_VTX_LAST(d->vk.rs.provoking_vertex == VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
+
+   if (pdev->info.gfx_level < GFX13) {
+      pa_su_sc_mode_cntl |= S_028814_CULL_FRONT(!!(d->vk.rs.cull_mode & VK_CULL_MODE_FRONT_BIT)) |
+                            S_028814_CULL_BACK(!!(d->vk.rs.cull_mode & VK_CULL_MODE_BACK_BIT));
+   }
 
    if (pdev->info.gfx_level >= GFX10 && pdev->info.gfx_level < GFX12) {
       /* Ensure that SC processes the primitive group in the same order as PA produced them.  Needed
@@ -13862,6 +14056,14 @@ radv_emit_raster_state(struct radv_cmd_buffer *cmd_buffer)
 
       gfx12_opt_set_context_reg(R_02881C_PA_SU_SC_MODE_CNTL, AC_TRACKED_PA_SU_SC_MODE_CNTL, pa_su_sc_mode_cntl);
       gfx12_end_context_regs();
+
+      if (pdev->info.gfx_level >= GFX13) {
+         radeon_set_uconfig_reg(R_0309FC_PA_SU_CULL_CNTL,
+                                S_0309FC_PAF_CULL_FRONT(!!(d->vk.rs.cull_mode & VK_CULL_MODE_FRONT_BIT)) |
+                                   S_0309FC_PAF_CULL_BACK(!!(d->vk.rs.cull_mode & VK_CULL_MODE_BACK_BIT)) |
+                                   S_0309FC_PAB_CULL_FRONT(!!(d->vk.rs.cull_mode & VK_CULL_MODE_FRONT_BIT)) |
+                                   S_0309FC_PAB_CULL_BACK(!!(d->vk.rs.cull_mode & VK_CULL_MODE_BACK_BIT)));
+      }
    } else if (pdev->info.has_set_context_pairs_packed) {
       gfx11_begin_packed_context_regs();
       gfx11_opt_set_context_reg(R_028A08_PA_SU_LINE_CNTL, AC_TRACKED_PA_SU_LINE_CNTL, pa_su_line_cntl);
@@ -14140,7 +14342,7 @@ radv_emit_msaa_state(struct radv_cmd_buffer *cmd_buffer)
       gfx12_opt_set_context_reg(R_028BE0_PA_SC_AA_CONFIG, AC_TRACKED_PA_SC_AA_CONFIG, pa_sc_aa_config);
       gfx12_opt_set_context_reg(
          R_028A48_PA_SC_MODE_CNTL_0, AC_TRACKED_PA_SC_MODE_CNTL_0,
-         S_028A48_ALTERNATE_RBS_PER_TILE(pdev->info.gfx_level >= GFX9) | S_028A48_VPORT_SCISSOR_ENABLE(1) |
+         S_028A48_ALTERNATE_RBS_PER_TILE(pdev->info.gfx_level < GFX13) | S_028A48_VPORT_SCISSOR_ENABLE(1) |
             S_028A48_LINE_STIPPLE_ENABLE(d->vk.rs.line.stipple.enable) | S_028A48_MSAA_ENABLE(msaa_enable));
       gfx12_opt_set_context_reg(R_02807C_DB_ALPHA_TO_MASK, AC_TRACKED_DB_ALPHA_TO_MASK, db_alpha_to_mask);
       gfx12_opt_set_context_reg(R_028C5C_PA_SC_SAMPLE_PROPERTIES, AC_TRACKED_PA_SC_SAMPLE_PROPERTIES,
@@ -14484,8 +14686,7 @@ radv_emit_all_graphics_states(struct radv_cmd_buffer *cmd_buffer, bool indexed_d
          cmd_buffer->state.dirty |= RADV_CMD_DIRTY(BINNING_STATE) | RADV_CMD_DIRTY(RAST_SAMPLES_STATE) |
                                     RADV_CMD_DIRTY(PS_STATE) | RADV_CMD_DIRTY(DB_SHADER_CONTROL) |
                                     RADV_CMD_DIRTY(MSAA_STATE) | RADV_CMD_DIRTY(NGGC_SETTINGS);
-         if (pdev->info.gfx_level < GFX12)
-            cmd_buffer->state.dirty |= RADV_CMD_DIRTY(OCCLUSION_QUERY);
+         cmd_buffer->state.dirty |= RADV_CMD_DIRTY(OCCLUSION_QUERY);
       }
    }
 
@@ -15623,8 +15824,12 @@ radv_get_dispatch_params(const struct radv_cmd_buffer *cmd_buffer, const struct 
       params->dispatch_initiator |= S_00B800_CS_W32_EN(1);
    }
 
-   if (info->ordered)
-      params->dispatch_initiator &= ~S_00B800_ORDER_MODE(1);
+   if (info->ordered) {
+      if (pdev->info.gfx_level >= GFX13)
+         params->dispatch_initiator &= C_00B800_ORDER_MODE_GFX13;
+      else
+         params->dispatch_initiator &= C_00B800_ORDER_MODE_GFX6;
+   }
 
    if (info->indirect_va) {
       if (info->unaligned)

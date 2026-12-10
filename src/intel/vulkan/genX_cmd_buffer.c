@@ -1996,6 +1996,21 @@ emit_resource_barrier(struct anv_batch *batch,
 
 
 
+/* The PIPE_CONTROL command description says:
+ *
+ *    "Whenever a Binding Table Index (BTI) used by a Render Target Message
+ *     points to a different RENDER_SURFACE_STATE, SW must issue a Render
+ *     Target Cache Flush by enabling this bit. When render target flush is
+ *     set due to new association of BTI, PS Scoreboard Stall bit must be set
+ *     in this packet."
+ *
+ * On Gfx12.5+ the pixel scoreboard stall is PSS Stall Sync.
+ */
+#define ANV_PIPE_RT_BTI_CHANGE_PC_BITS                         \
+   (ANV_PIPE_RENDER_TARGET_CACHE_FLUSH_BIT |                   \
+    (GFX_VERx10 >= 125 ? ANV_PIPE_PSS_STALL_SYNC_BIT :         \
+                         ANV_PIPE_STALL_AT_SCOREBOARD_BIT))
+
 ALWAYS_INLINE static enum anv_pipe_bits
 genX(emit_apply_pipe_flushes)(struct anv_cmd_buffer *cmd_buffer,
                               struct anv_device *device,
@@ -2025,6 +2040,22 @@ genX(emit_apply_pipe_flushes)(struct anv_cmd_buffer *cmd_buffer,
       src_stages |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
       dst_stages |= VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT;
       cmd_buffer->state.rt.trace_rays_active = false;
+   }
+
+   /* RESOURCE_BARRIER can't handle ANV_PIPE_RT_BTI_CHANGE (see
+    * can_use_resource_barrier()), but that shouldn't push the rest of the
+    * barrier it got merged with to PIPE_CONTROL. Emit the PIPE_CONTROL
+    * required for a BTI change on its own first, then the rest as a
+    * RESOURCE_BARRIER.
+    */
+   if ((bits & ANV_PIPE_RT_BTI_CHANGE) &&
+       can_use_resource_barrier(device->info, batch->engine_class,
+                                src_stages, dst_stages,
+                                bits & ~ANV_PIPE_RT_BTI_CHANGE,
+                                signal_addr, wait_addr)) {
+      genx_batch_emit_pipe_control(batch, device->info, current_pipeline,
+                                   ANV_PIPE_RT_BTI_CHANGE_PC_BITS);
+      bits &= ~ANV_PIPE_RT_BTI_CHANGE;
    }
 
    if (can_use_resource_barrier(device->info, batch->engine_class,
@@ -2116,8 +2147,7 @@ genX(emit_apply_pipe_flushes)(struct anv_cmd_buffer *cmd_buffer,
 
     if (bits & ANV_PIPE_RT_BTI_CHANGE) {
        bits &= ~ANV_PIPE_RT_BTI_CHANGE;
-       bits |= ANV_PIPE_STALL_AT_SCOREBOARD_BIT |
-               ANV_PIPE_RENDER_TARGET_CACHE_FLUSH_BIT;
+       bits |= ANV_PIPE_RT_BTI_CHANGE_PC_BITS;
     }
 
 
@@ -3593,7 +3623,10 @@ genX(flush_binding_mode)(struct anv_cmd_buffer *cmd_buffer,
          UPDATE_PUSH(push->legacy.sets[i].samplers_offset,
                      anv_address_physical(cmd_buffer->device->info, set->desc_sampler_addr) -
                      anv_physical_device_get_dynamic_state_pool_va(cmd_buffer->device->physical)->addr);
-         for (uint32_t j = 0; j < set->layout->vk.dynamic_descriptor_count; j++) {
+         for (uint32_t j = 0;
+              j < set->layout->vk.dynamic_descriptor_count &&
+              (dyn_set_offset + j) < ARRAY_SIZE(push->legacy.dynamic_offsets);
+              j++) {
             UPDATE_PUSH(push->legacy.dynamic_offsets[dyn_set_offset + j],
                         bind_state->dynamic_offsets[i].offsets[j]);
          }
@@ -7010,8 +7043,7 @@ void genX(CmdBeginRendering)(
       * in the case that there are no RTs (depth-only rendering), though.
       */
       anv_add_pending_pipe_bits(cmd_buffer,
-                                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                0 /* src_stages */, 0 /* dst_stages */,
                                 ANV_PIPE_RT_BTI_CHANGE,
                                 "change RT");
    }

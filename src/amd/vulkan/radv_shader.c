@@ -18,6 +18,7 @@
 #include "spirv/nir_spirv.h"
 #include "tools/radv_debug_hang.h"
 #include "tools/radv_debug_nir.h"
+#include "tools/radv_sqtt.h"
 #include "util/memstream.h"
 #include "util/mesa-blake3.h"
 #include "util/streaming-load-memcpy.h"
@@ -1665,7 +1666,10 @@ radv_precompute_registers_pgm(const struct radv_device *device, struct radv_shad
       regs->pgm_lo = R_00B830_COMPUTE_PGM_LO;
       regs->pgm_rsrc1 = R_00B848_COMPUTE_PGM_RSRC1;
       regs->pgm_rsrc2 = R_00B84C_COMPUTE_PGM_RSRC2;
-      regs->pgm_rsrc3 = R_00B8A0_COMPUTE_PGM_RSRC3;
+      if (gfx_level >= GFX13)
+         regs->pgm_rsrc3 = R_00B88C_COMPUTE_PGM_RSRC3;
+      else
+         regs->pgm_rsrc3 = R_00B8A0_COMPUTE_PGM_RSRC3;
       break;
    default:
       UNREACHABLE("invalid hw stage");
@@ -1799,12 +1803,18 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
    config->num_sgprs = num_sgprs;
    config->num_shared_vgprs = num_shared_vgprs;
 
-   config->rsrc2 = S_00B12C_USER_SGPR(args->num_user_sgprs) | S_00B12C_SCRATCH_EN(scratch_enabled) |
-                   S_00B12C_TRAP_PRESENT(trap_present);
+   const bool is_compute_stage =
+      stage == MESA_SHADER_COMPUTE || stage == MESA_SHADER_TASK || mesa_shader_stage_is_rt(stage);
+   config->rsrc2 = S_00B12C_SCRATCH_EN(scratch_enabled) | S_00B12C_TRAP_PRESENT(trap_present);
+   if (gfx_level >= GFX13 && is_compute_stage)
+      config->rsrc2 |= S_00B84C_USER_SGPR_GFX13(args->num_user_sgprs);
+   else
+      config->rsrc2 |= S_00B12C_USER_SGPR(args->num_user_sgprs);
 
    if (trap_enabled) {
       /* Configure the shader exceptions like memory violation, etc. */
-      if (compiler_info->debug.trap_excp_flags & RADV_TRAP_EXCP_MEM_VIOL) {
+      /* On GFX13, the bit changed the meaning to "sNaN or qNaN is consumed". */
+      if (gfx_level < GFX13 && compiler_info->debug.trap_excp_flags & RADV_TRAP_EXCP_MEM_VIOL) {
          excp_en |= 1 << 8;     /* for the graphics stages */
          excp_en_msb |= 1 << 1; /* for the compute stage */
       }
@@ -1829,11 +1839,17 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
                        S_00B12C_SO_EN(!!info->so.enabled_stream_buffers_mask);
    }
 
-   config->rsrc1 = S_00B848_VGPRS((num_vgprs - 1) / (info->wave_size == 32 ? 8 : 4)) | S_00B848_DX10_CLAMP(dx10_clamp) |
-                   S_00B848_FLOAT_MODE(config->float_mode);
+   if (gfx_level >= GFX13)
+      config->rsrc1 = S_00B848_VGPRS_GFX13((num_vgprs - 1) / (info->wave_size == 32 ? 8 : 4)) |
+                      S_00B848_DX10_CLAMP(dx10_clamp) | S_00B848_FLOAT_MODE(config->float_mode);
+   else
+      config->rsrc1 = S_00B848_VGPRS_GFX6((num_vgprs - 1) / (info->wave_size == 32 ? 8 : 4)) |
+                      S_00B848_DX10_CLAMP(dx10_clamp) | S_00B848_FLOAT_MODE(config->float_mode);
 
    if (gfx_level >= GFX10) {
-      config->rsrc2 |= S_00B22C_USER_SGPR_MSB_GFX10(args->num_user_sgprs >> 5);
+      /* Compute doesn't have this field. */
+      if (!is_compute_stage)
+         config->rsrc2 |= S_00B22C_USER_SGPR_MSB_GFX10(args->num_user_sgprs >> 5);
    } else {
       config->rsrc1 |= S_00B228_SGPRS((num_sgprs - 1) / 8);
       config->rsrc2 |= S_00B22C_USER_SGPR_MSB_GFX9(args->num_user_sgprs >> 5);
@@ -1857,7 +1873,8 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
       }
    }
 
-   assert(config->lds_size <= compiler_info->ac->lds_size_per_workgroup);
+   bool wgp_mode = radv_should_use_wgp_mode(gfx_level, stage, info);
+   assert(config->lds_size <= ac_get_max_lds_size_per_wg(gfx_level, stage, wgp_mode));
    unsigned lds_alloc = ac_shader_encode_lds_size(config->lds_size, gfx_level, stage);
 
    switch (stage) {
@@ -1879,7 +1896,8 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
             config->rsrc1 |= S_00B128_MEM_ORDERED(config->mem_ordered);
          config->rsrc2 |= S_00B12C_OC_LDS_EN(1) | S_00B12C_EXCP_EN(excp_en);
       }
-      config->rsrc2 |= S_00B22C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
+      if (gfx_level < GFX13)
+         config->rsrc2 |= S_00B22C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
       break;
    case MESA_SHADER_TESS_CTRL:
       if (gfx_level >= GFX9) {
@@ -1904,7 +1922,8 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
       if (gfx_level >= GFX10 && gfx_level <= GFX11_7)
          config->rsrc1 |= S_00B428_MEM_ORDERED(config->mem_ordered);
       config->rsrc1 |= S_00B428_WGP_MODE(config->wgp_mode);
-      config->rsrc2 |= S_00B42C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
+      if (gfx_level < GFX13)
+         config->rsrc2 |= S_00B42C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
       break;
    case MESA_SHADER_VERTEX:
       if (info->is_ngg) {
@@ -1941,24 +1960,31 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
          if (gfx_level >= GFX10 && gfx_level <= GFX11_7)
             config->rsrc1 |= S_00B128_MEM_ORDERED(config->mem_ordered);
       }
-      config->rsrc2 |= S_00B12C_SHARED_VGPR_CNT(num_shared_vgpr_blocks) | S_00B12C_EXCP_EN(excp_en);
+      config->rsrc2 |= S_00B12C_EXCP_EN(excp_en);
+      if (gfx_level < GFX13)
+         config->rsrc2 |= S_00B12C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
       break;
    case MESA_SHADER_MESH:
       if (gfx_level >= GFX10 && gfx_level <= GFX11_7)
          config->rsrc1 |= S_00B228_MEM_ORDERED(config->mem_ordered);
-      config->rsrc2 |= S_00B12C_SHARED_VGPR_CNT(num_shared_vgpr_blocks) | S_00B12C_EXCP_EN(excp_en);
+      config->rsrc2 |= S_00B12C_EXCP_EN(excp_en);
+      if (gfx_level < GFX13)
+         config->rsrc2 |= S_00B12C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
       break;
    case MESA_SHADER_FRAGMENT:
       if (gfx_level >= GFX10 && gfx_level <= GFX11_7)
          config->rsrc1 |= S_00B028_MEM_ORDERED(config->mem_ordered);
       config->rsrc1 |= S_00B028_LOAD_PROVOKING_VTX(info->ps.load_provoking_vtx);
-      config->rsrc2 |= S_00B02C_SHARED_VGPR_CNT(num_shared_vgpr_blocks) | S_00B02C_EXCP_EN(excp_en) |
-                       S_00B02C_LOAD_COLLISION_WAVEID(info->ps.pops && gfx_level < GFX11);
+      config->rsrc2 |= S_00B02C_EXCP_EN(excp_en) | S_00B02C_LOAD_COLLISION_WAVEID(info->ps.pops && gfx_level < GFX11);
+      if (gfx_level < GFX13)
+         config->rsrc2 |= S_00B02C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
       break;
    case MESA_SHADER_GEOMETRY:
       if (gfx_level >= GFX10 && gfx_level <= GFX11_7)
          config->rsrc1 |= S_00B228_MEM_ORDERED(config->mem_ordered);
-      config->rsrc2 |= S_00B22C_SHARED_VGPR_CNT(num_shared_vgpr_blocks) | S_00B22C_EXCP_EN(excp_en);
+      config->rsrc2 |= S_00B22C_EXCP_EN(excp_en);
+      if (gfx_level < GFX13)
+         config->rsrc2 |= S_00B22C_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
       break;
    case MESA_SHADER_RAYGEN:
    case MESA_SHADER_CLOSEST_HIT:
@@ -1978,9 +2004,12 @@ radv_postprocess_binary_config(const struct radv_compiler_info *compiler_info, s
                                                                             : 0) |
                        S_00B84C_TG_SIZE_EN(info->cs.uses_local_invocation_idx) | S_00B84C_LDS_SIZE(lds_alloc) |
                        S_00B84C_EXCP_EN(excp_en) | S_00B84C_EXCP_EN_MSB(excp_en_msb);
-      config->rsrc3 |= S_00B8A0_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
+      if (gfx_level < GFX13)
+         config->rsrc3 |= S_00B8A0_SHARED_VGPR_CNT(num_shared_vgpr_blocks);
 
-      if (gfx_level >= GFX12)
+      if (gfx_level >= GFX13)
+         config->rsrc3 |= S_00B88C_INST_PREF_SIZE(radv_get_inst_pref_size(compiler_info, exec_size));
+      else if (gfx_level >= GFX12)
          config->rsrc3 |= S_00B8A0_INST_PREF_SIZE_GFX12(radv_get_inst_pref_size(compiler_info, exec_size));
       else if (gfx_level >= GFX11)
          config->rsrc3 |= S_00B8A0_INST_PREF_SIZE_GFX11(radv_get_inst_pref_size(compiler_info, exec_size));
@@ -2273,7 +2302,7 @@ radv_shader_dma_get_submission(struct radv_device *device, struct radeon_winsys_
          goto fail;
    }
 
-   radv_sdma_copy_memory(device, cs, radv_buffer_get_va(submission->bo), va, size, false);
+   radv_sdma_copy_memory(device, cs, radv_buffer_get_va(submission->bo), va, size);
    radv_cs_add_buffer(ws, cs->b, submission->bo);
    radv_cs_add_buffer(ws, cs->b, bo);
 
@@ -2405,9 +2434,12 @@ radv_get_max_waves(const struct radv_device *device, const struct ac_shader_conf
       simd_per_cu_wgp *= 2;
 
    if (lds_per_workgroup) {
-      unsigned lds_per_cu_wgp =
-         gpu_info->compiler_info.lds_size_per_workgroup * (gfx_level >= GFX10 && conf->wgp_mode ? 2 : 1);
-      unsigned max_cu_wgp_waves = lds_per_cu_wgp / lds_per_workgroup * waves_per_workgroup;
+      /* Use MESA_SHADER_COMPUTE because that's the maximum allocatable LDS size for occupancy calculations.
+       * Other shaders can allocate less per workgroup, but multiple workgroups can still allocate
+       * the maximum.
+       */
+      unsigned max_lds_size = ac_get_max_lds_size_per_wg(gfx_level, MESA_SHADER_COMPUTE, conf->wgp_mode);
+      unsigned max_cu_wgp_waves = max_lds_size / lds_per_workgroup * waves_per_workgroup;
       max_simd_waves = MIN2(max_simd_waves, DIV_ROUND_UP(max_cu_wgp_waves, simd_per_cu_wgp));
    }
 
@@ -2607,8 +2639,12 @@ radv_shader_part_create(struct radv_device *device, struct radv_shader_part_bina
 
    shader_part->ref_count = 1;
    shader_part->code_size = binary->code_size;
-   shader_part->rsrc1 =
-      S_00B848_VGPRS((binary->num_vgprs - 1) / (wave_size == 32 ? 8 : 4)) | S_00B228_SGPRS((binary->num_sgprs - 1) / 8);
+   if (pdev->info.gfx_level >= GFX13) {
+      shader_part->rsrc1 = S_00B848_VGPRS_GFX13((binary->num_vgprs - 1) / (wave_size == 32 ? 8 : 4));
+   } else {
+      shader_part->rsrc1 = S_00B848_VGPRS_GFX6((binary->num_vgprs - 1) / (wave_size == 32 ? 8 : 4)) |
+                           S_00B228_SGPRS((binary->num_sgprs - 1) / 8);
+   }
    shader_part->disasm_string = binary->disasm_size ? strdup((const char *)(binary->data + binary->code_size)) : NULL;
 
    shader_part->spi_shader_col_format = binary->info.spi_shader_col_format;
@@ -3477,6 +3513,9 @@ void
 radv_shader_part_destroy(struct radv_device *device, struct radv_shader_part *shader_part)
 {
    assert(shader_part->ref_count == 0);
+
+   if (device->sqtt.bo)
+      radv_sqtt_unregister_shader_part(device, shader_part);
 
    if (device->shader_use_invisible_vram) {
       /* Wait for any pending upload to complete, or we'll be writing into freed shader memory. */
