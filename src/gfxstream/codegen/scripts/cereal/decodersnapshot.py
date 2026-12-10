@@ -28,6 +28,7 @@ class BumpPool;
 
 namespace gfxstream {
 namespace host {
+class ProcessResources;
 namespace vk {
 
 class VkDecoderSnapshot {
@@ -48,6 +49,10 @@ class VkDecoderSnapshot {
     // This is a public function so that `VkDecoderGlobalState` can inform snapshot of any
     // additional handles created while emulating features.
     void addOrderedBoxedHandlesCreatedByCall(VkSnapshotApiCallHandle apiCallHandle, VkObjectHandle* boxedHandles, uint32_t boxedHandlesCount);
+    void purgeNonSnapshottableContext(uint32_t contextId,
+                                      const std::shared_ptr<const ProcessResources>& processResources,
+                                      const uint64_t* boxedHandles, size_t count);
+    void clearNonSnapshottableContext(uint32_t contextId);
 """
 
 decoder_snapshot_decl_postamble = """
@@ -106,6 +111,18 @@ class VkDecoderSnapshot::Impl {
         return mReconstruction.addOrderedBoxedHandlesCreatedByCall(apiCallHandle, boxedHandles, boxedHandlesCount);
     }
 
+    void purgeNonSnapshottableContext(uint32_t contextId,
+                                      const std::shared_ptr<const ProcessResources>& processResources,
+                                      const uint64_t* boxedHandles, size_t count) {
+        std::lock_guard<std::mutex> lock(mReconstructionMutex);
+        mReconstruction.purgeNonSnapshottableContext(contextId, processResources, boxedHandles, count);
+    }
+
+    void clearNonSnapshottableContext(uint32_t contextId) {
+        std::lock_guard<std::mutex> lock(mReconstructionMutex);
+        mReconstruction.clearNonSnapshottableContext(contextId);
+    }
+
 """
 
 decoder_snapshot_impl_postamble = """
@@ -144,6 +161,16 @@ bool VkDecoderSnapshot::hasApiCall(VkSnapshotApiCallHandle handle) const {
 
 void VkDecoderSnapshot::addOrderedBoxedHandlesCreatedByCall(VkSnapshotApiCallHandle apiCallHandle, VkObjectHandle* boxedHandles, uint32_t boxedHandlesCount) {
     mImpl->addOrderedBoxedHandlesCreatedByCall(apiCallHandle, boxedHandles, boxedHandlesCount);
+}
+
+void VkDecoderSnapshot::purgeNonSnapshottableContext(uint32_t contextId,
+                                                     const std::shared_ptr<const ProcessResources>& processResources,
+                                                     const uint64_t* boxedHandles, size_t count) {
+    mImpl->purgeNonSnapshottableContext(contextId, processResources, boxedHandles, count);
+}
+
+void VkDecoderSnapshot::clearNonSnapshottableContext(uint32_t contextId) {
+    mImpl->clearNonSnapshottableContext(contextId);
 }
 
 VkDecoderSnapshot::~VkDecoderSnapshot() = default;
