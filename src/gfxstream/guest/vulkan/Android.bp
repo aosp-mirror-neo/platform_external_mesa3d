@@ -50,6 +50,7 @@ cc_library_shared {
         "gfxstream_guest_args",
         "ld_args_bsymbolic",
         "ld_args_gc_sections",
+        "ld_args_nodelete",
         "vulkan_wsi_list",
         "aosp_mesa3d_c_link_args",
         "aosp_mesa3d_c_project_args",
@@ -185,6 +186,7 @@ cc_library_shared {
         "libbase",
         "libdrm",
         "libutils",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -199,21 +201,18 @@ cc_library_shared {
     }) + select((arch(), os()), {
         ("x86_64", "linux_glibc"): [
             "hardware",
-            "libzstd",
             "log",
             "nativewindow",
             "sync",
         ],
         ("x86_64", "linux_musl"): [
             "hardware",
-            "libzstd",
             "log",
             "nativewindow",
             "sync",
         ],
         ("arm64", "linux_musl"): [
             "hardware",
-            "libzstd",
             "log",
             "nativewindow",
             "sync",

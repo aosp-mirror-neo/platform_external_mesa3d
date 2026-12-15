@@ -18,9 +18,6 @@ spec@!opengl 1.0@depth-clear-precision-check,Fail
 spec@!opengl 1.0@depth-clear-precision-check@depth24,Fail
 spec@!opengl 1.0@depth-clear-precision-check@depth24_stencil8,Fail
 spec@!opengl 1.0@depth-clear-precision-check@depth32,Fail
-spec@!opengl 1.0@rasterpos,Fail
-spec@!opengl 1.0@rasterpos@glsl_vs_gs_linked,Fail
-spec@!opengl 1.0@rasterpos@glsl_vs_tes_linked,Fail
 spec@!opengl 1.1@line-aa-width,Fail
 spec@!opengl 1.1@line-smooth-stipple,Fail
 spec@!opengl 1.1@linestipple,Fail
@@ -114,9 +111,6 @@ spec@ext_framebuffer_multisample@alpha-to-coverage-no-draw-buffer-zero 2,Fail
 spec@ext_framebuffer_multisample@alpha-to-coverage-no-draw-buffer-zero 4,Fail
 spec@ext_framebuffer_multisample@draw-buffers-alpha-to-coverage 2,Fail
 spec@ext_framebuffer_multisample@draw-buffers-alpha-to-coverage 4,Fail
-spec@ext_framebuffer_multisample@formats 2,Fail
-spec@ext_framebuffer_multisample@formats 4,Fail
-spec@ext_framebuffer_multisample@formats all_samples,Fail
 spec@ext_framebuffer_multisample@sample-alpha-to-coverage 2 color,Fail
 spec@ext_framebuffer_multisample@sample-alpha-to-coverage 4 color,Fail
 
@@ -165,7 +159,6 @@ spec@!opengl 1.0@gl-1.0-read-front-after-swap,Fail
 spec@!opengl 1.1@large-tex,Fail
 spec@!opengl 1.1@large-tex@test_image_load_store,Fail
 spec@!opengl 1.2@tex3d-over-1gb,Fail
-spec@!opengl 1.5@gl-1.5-gen-buffers-unique,Crash
 spec@arb_sync@wait-completes client-wait-flushed,Fail
 spec@arb_sync@wait-completes client-wait-short,Fail
 spec@arb_sync@wait-completes client-wait-zero-flush-bit,Fail
@@ -185,15 +178,9 @@ spec@egl 1.4@egl-arb-sync-shared-context egl-fence,Fail
 spec@egl 1.4@egl-arb-sync-shared-context released,Fail
 spec@egl 1.4@egl-arb-sync-shared-context threaded,Fail
 spec@egl 1.4@egl-arb-sync-shared-context unflushed,Fail
-spec@ext_multisampled_render_to_texture@render,Crash
-spec@ext_multisampled_render_to_texture@valid-usage,Crash
-spec@ext_multisampled_render_to_texture@valid-usage@packed formats,Fail
-spec@ext_multisampled_render_to_texture2@valid-usage,Crash
 spec@khr_texture_compression_astc@miptree-gl srgb,Fail
 spec@khr_texture_compression_astc@miptree-gl srgb@sRGB decode,Fail
 spec@khr_texture_compression_astc@miptree-gles srgb,Fail
 spec@khr_texture_compression_astc@miptree-gles srgb@sRGB decode,Fail
-spec@!opengl 1.0@rasterpos@glsl_vs_fs_inputs_linked,Fail
-spec@!opengl 1.0@rasterpos@glsl_vs_fs_linked,Fail
 glx@glx_arb_sync_control@swapbuffersmsc-return swap_interval 1,Fail
 

@@ -1154,8 +1154,9 @@ static struct si_texture *si_texture_create_object(struct pipe_screen *screen,
    if (sscreen->info.gfx_level >= GFX12) {
       print_debug_tex(sscreen, tex);
       if (tex->is_depth) {
-         /* Z24 is no longer supported. We should use Z32_FLOAT instead. */
-         if (base->format == PIPE_FORMAT_Z16_UNORM) {
+         /* Z24 is not supported in GFX12 only.
+            We should use Z32_FLOAT when Z24 is not supported. */
+         if (sscreen->info.gfx_level >= GFX13 || base->format == PIPE_FORMAT_Z16_UNORM) {
             tex->db_render_format = base->format;
          } else {
             tex->db_render_format = PIPE_FORMAT_Z32_FLOAT;
@@ -2562,16 +2563,10 @@ void si_init_screen_texture_functions(struct si_screen *sscreen)
    sscreen->b.get_sparse_texture_virtual_page_size =
       si_get_sparse_texture_virtual_page_size;
 
-   /* By not setting it the frontend will fall back to non-modifier create,
-    * which works around some applications using modifiers that are not
-    * allowed in combination with lack of error reporting in
-    * gbm_dri_surface_create */
-   if (sscreen->info.kernel_has_modifiers) {
-      sscreen->b.resource_create_with_modifiers = si_texture_create_with_modifiers;
-      sscreen->b.query_dmabuf_modifiers = si_query_dmabuf_modifiers;
-      sscreen->b.is_dmabuf_modifier_supported = si_is_dmabuf_modifier_supported;
-      sscreen->b.get_dmabuf_modifier_planes = si_get_dmabuf_modifier_planes;
-   }
+   sscreen->b.resource_create_with_modifiers = si_texture_create_with_modifiers;
+   sscreen->b.query_dmabuf_modifiers = si_query_dmabuf_modifiers;
+   sscreen->b.is_dmabuf_modifier_supported = si_is_dmabuf_modifier_supported;
+   sscreen->b.get_dmabuf_modifier_planes = si_get_dmabuf_modifier_planes;
 }
 
 void si_init_context_texture_functions(struct si_context *sctx)

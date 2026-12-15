@@ -33,9 +33,6 @@
 
 #include "vk_android.h"
 
-static simple_mtx_t physical_budgets_mutex = SIMPLE_MTX_INITIALIZER;
-static struct list_head physical_budgets = {&physical_budgets, &physical_budgets};
-
 static void
 anv_drirc_shader_cb(const void *hash_data,
                     uint32_t hash_size,
@@ -43,8 +40,8 @@ anv_drirc_shader_cb(const void *hash_data,
                     const driOptionValue *value,
                     void *shaderOptionCallbackData)
 {
-   /* Should always be 8 bytes or more. Our compiler prog_data only holds the
-    * first 64bits, so just use that for the hash table.
+   /* Should always be 8 bytes or more. The intel_shader_info source_hash only
+    * holds the first 64bits, so just use that for the hash table.
     */
    assert(hash_size >= 8);
    uint64_t shader_hash = ((uint64_t *)hash_data)[0];
@@ -210,49 +207,6 @@ anv_physical_device_finish_drirc(struct anv_physical_device *device)
          vk_free(&device->instance->vk.alloc, entry.data);
       _mesa_hash_table_u64_destroy(device->shader_workarounds);
    }
-}
-
-static struct anv_memory_budget *
-get_physical_device_budget(int64_t local_major, int64_t local_minor)
-{
-   struct anv_memory_budget *budget = NULL;
-
-   simple_mtx_lock(&physical_budgets_mutex);
-
-   list_for_each_entry(struct anv_memory_budget, b, &physical_budgets, link) {
-      if (b->local_major == local_major &&
-          b->local_minor == local_minor) {
-         budget = b;
-         break;
-      }
-   }
-
-   if (budget == NULL) {
-      budget = calloc(1, sizeof(struct anv_memory_budget));
-      budget->ref_count = 1;
-      budget->local_major = local_major;
-      budget->local_minor = local_minor;
-      list_addtail(&budget->link, &physical_budgets);
-   } else {
-      budget->ref_count++;
-   }
-
-   simple_mtx_unlock(&physical_budgets_mutex);
-
-   return budget;
-}
-
-static void
-release_physical_device_budget(struct anv_memory_budget *budget)
-{
-   simple_mtx_lock(&physical_budgets_mutex);
-
-   if (--budget->ref_count == 0) {
-      list_del(&budget->link);
-      free(budget);
-   }
-
-   simple_mtx_unlock(&physical_budgets_mutex);
 }
 
 /* This is probably far to big but it reflects the max size used for messages
@@ -1606,6 +1560,9 @@ get_properties(const struct anv_physical_device *pdevice,
 
    const bool has_sparse_or_fake = pdevice->sparse_type != ANV_SPARSE_TYPE_NOT_SUPPORTED;
    const bool sparse_uses_trtt = pdevice->sparse_type == ANV_SPARSE_TYPE_TRTT;
+   const bool sparse_has_non_resident_strict = has_sparse_or_fake &&
+      (pdevice->info.has_lsc || pdevice->sparse_type == ANV_SPARSE_TYPE_FAKE ||
+       pdevice->drirc.features.force_non_resident_strict);
 
    uint64_t sparse_addr_space_size =
       !has_sparse_or_fake ? 0 :
@@ -1767,7 +1724,7 @@ get_properties(const struct anv_physical_device *pdevice,
                                                         pdevice->info.ver < 20,
       .sparseResidencyStandard3DBlockShape = has_sparse_or_fake,
       .sparseResidencyAlignedMipSize = false,
-      .sparseResidencyNonResidentStrict = has_sparse_or_fake,
+      .sparseResidencyNonResidentStrict = sparse_has_non_resident_strict,
 
       /* VK_KHR_cooperative_matrix */
       .cooperativeMatrixSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT,
@@ -3346,8 +3303,12 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    get_features(device, &device->vk.supported_features);
    get_properties(device, &device->vk.properties);
 
-   device->memory.heaps_budget =
-      get_physical_device_budget(device->local_major, device->local_minor);
+   device->memory.heaps_budget = vk_memory_budget_acquire(
+      makedev(device->local_major, device->local_minor));
+   if (!device->memory.heaps_budget) {
+      result = vk_error(instance, VK_ERROR_OUT_OF_HOST_MEMORY);
+      goto fail_perf;
+   }
 
    result = anv_init_wsi(device);
    if (result != VK_SUCCESS)
@@ -3363,7 +3324,7 @@ anv_physical_device_try_create(struct vk_instance *vk_instance,
    return VK_SUCCESS;
 
 fail_perf:
-   release_physical_device_budget(device->memory.heaps_budget);
+   vk_memory_budget_release(device->memory.heaps_budget);
    intel_perf_free(device->perf);
    free(device->engine_info);
    anv_physical_device_free_disk_cache(device);
@@ -3394,7 +3355,7 @@ anv_physical_device_destroy(struct vk_physical_device *vk_device)
    free(device->engine_info);
    anv_physical_device_free_disk_cache(device);
    ralloc_free(device->compiler);
-   release_physical_device_budget(device->memory.heaps_budget);
+   vk_memory_budget_release(device->memory.heaps_budget);
    intel_perf_free(device->perf);
    anv_physical_device_finish_drirc(device);
    intel_virtio_unref_fd(device->local_fd);
@@ -3575,7 +3536,7 @@ anv_get_memory_budget(VkPhysicalDevice physicalDevice,
    for (size_t i = 0; i < device->memory.heap_count; i++) {
       VkDeviceSize heap_size = device->memory.heaps[i].size;
       VkDeviceSize heap_used =
-         p_atomic_read(&device->memory.heaps_budget->used[i]);
+         vk_memory_budget_used(device->memory.heaps_budget, i);
       VkDeviceSize heap_budget, total_heaps_size;
       uint64_t mem_available = 0;
 
@@ -3789,18 +3750,21 @@ anv_fill_cooperative_matrix_prop(struct __vk_outarray *base, unsigned exec_size,
 {
    vk_outarray(VkCooperativeMatrixPropertiesKHR) *out = (void *)base;
 
-   vk_outarray_append_typed(VkCooperativeMatrixPropertiesKHR, out, p)
-   {
-      *p = (struct VkCooperativeMatrixPropertiesKHR){.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR,
-                                                     .MSize = 8,
-                                                     .NSize = exec_size,
-                                                     .KSize = 8 * ops_per_chan,
-                                                     .AType = a_type,
-                                                     .BType = b_type,
-                                                     .CType = c_type,
-                                                     .ResultType = r_type,
-                                                     .saturatingAccumulation = saturate,
-                                                     .scope = VK_SCOPE_SUBGROUP_KHR};
+   /* The native shape has 8 rows.  16 rows are split in two by NIR. */
+   for (unsigned m = 8; m <= 16; m += 8) {
+      vk_outarray_append_typed(VkCooperativeMatrixPropertiesKHR, out, p)
+      {
+         *p = (struct VkCooperativeMatrixPropertiesKHR){.sType = VK_STRUCTURE_TYPE_COOPERATIVE_MATRIX_PROPERTIES_KHR,
+                                                        .MSize = m,
+                                                        .NSize = exec_size,
+                                                        .KSize = 8 * ops_per_chan,
+                                                        .AType = a_type,
+                                                        .BType = b_type,
+                                                        .CType = c_type,
+                                                        .ResultType = r_type,
+                                                        .saturatingAccumulation = saturate,
+                                                        .scope = VK_SCOPE_SUBGROUP_KHR};
+      }
    }
 }
 

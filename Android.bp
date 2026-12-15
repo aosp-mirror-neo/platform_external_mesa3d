@@ -28,6 +28,15 @@ license {
     ],
 }
 
+cc_library_headers {
+    name: "inc_root",
+    vendor: true,
+    host_supported: true,
+    export_include_dirs: [
+        ".",
+    ],
+}
+
 cc_defaults {
     name: "_trial_c",
     vendor: true,
@@ -166,6 +175,7 @@ cc_defaults {
         "-DHAVE_SYSCONF",
         "-DHAVE_SYS_INOTIFY_H",
         "-DHAVE_SYS_SHM_H",
+        "-DHAVE_ZSTD",
         "-DHAVE___BUILTIN_ADD_OVERFLOW",
         "-DHAVE___BUILTIN_BSWAP32",
         "-DHAVE___BUILTIN_BSWAP64",
@@ -186,6 +196,7 @@ cc_defaults {
         "-DMESA_LLVM_VERSION_STRING=\"16.0\"",
         "-DMESA_SYSTEM_HAS_KMS_DRM=1",
         "-DPACKAGE_VERSION=\"27.0.0-devel\"",
+        "-DPACKAGE_VERSION_NUMERIC=\"27.0.0\"",
         "-DTHREAD_SANITIZER=0",
         "-DUSE_GCC_ATOMIC_BUILTINS",
         "-DUSE_LIBGLVND=0",
@@ -273,7 +284,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -284,7 +294,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -295,7 +304,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -377,6 +385,7 @@ cc_defaults {
         "-DHAVE_SYSCONF",
         "-DHAVE_SYS_INOTIFY_H",
         "-DHAVE_SYS_SHM_H",
+        "-DHAVE_ZSTD",
         "-DHAVE___BUILTIN_ADD_OVERFLOW",
         "-DHAVE___BUILTIN_BSWAP32",
         "-DHAVE___BUILTIN_BSWAP64",
@@ -397,6 +406,7 @@ cc_defaults {
         "-DMESA_LLVM_VERSION_STRING=\"16.0\"",
         "-DMESA_SYSTEM_HAS_KMS_DRM=1",
         "-DPACKAGE_VERSION=\"27.0.0-devel\"",
+        "-DPACKAGE_VERSION_NUMERIC=\"27.0.0\"",
         "-DTHREAD_SANITIZER=0",
         "-DUSE_GCC_ATOMIC_BUILTINS",
         "-DUSE_LIBGLVND=0",
@@ -477,7 +487,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -488,7 +497,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -499,7 +507,6 @@ cc_defaults {
             "-DHAVE_ISSIGNALING",
             "-DHAVE_RANDOM_R",
             "-DHAVE_SECURE_GETENV",
-            "-DHAVE_ZSTD",
             "-D__INTRODUCED_IN(api_level)=",
             "-Wno-error=maybe-uninitialized",
         ],
@@ -553,6 +560,15 @@ cc_defaults {
     host_supported: true,
     ldflags: [
         "-Wl,--gc-sections",
+    ],
+}
+
+cc_defaults {
+    name: "ld_args_nodelete",
+    vendor: true,
+    host_supported: true,
+    ldflags: [
+        "-Wl,-z,nodelete",
     ],
 }
 
