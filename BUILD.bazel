@@ -6198,6 +6198,7 @@ cc_library(
         "include/no_extern_c.h",
         "include/pci_ids/crocus_pci_ids.h",
         "include/pci_ids/i915_pci_ids.h",
+        "include/pci_ids/qaic_pci_ids.h",
         "include/pci_ids/r300_pci_ids.h",
         "include/pci_ids/r600_pci_ids.h",
         "include/pci_ids/virtio_gpu_pci_ids.h",
@@ -7407,7 +7408,6 @@ cc_library(
         "src/compiler/nir/nir_opt_frag_coord_to_pixel_coord.c",
         "src/compiler/nir/nir_opt_fragdepth.c",
         "src/compiler/nir/nir_opt_gcm.c",
-        "src/compiler/nir/nir_opt_generate_bfi.c",
         "src/compiler/nir/nir_opt_group_loads.c",
         "src/compiler/nir/nir_opt_idiv_const.c",
         "src/compiler/nir/nir_opt_if.c",
@@ -7468,7 +7468,6 @@ cc_library(
         "src/compiler/nir/nir_split_64bit_vec3_and_vec4.c",
         "src/compiler/nir/nir_split_conversions.c",
         "src/compiler/nir/nir_split_per_member_structs.c",
-        "src/compiler/nir/nir_split_var_copies.c",
         "src/compiler/nir/nir_split_vars.c",
         "src/compiler/nir/nir_sweep.c",
         "src/compiler/nir/nir_to_lcssa.c",
@@ -8743,6 +8742,7 @@ cc_library(
         "src/vulkan/runtime/vk_graphics_state.c",
         "src/vulkan/runtime/vk_image.c",
         "src/vulkan/runtime/vk_log.c",
+        "src/vulkan/runtime/vk_memory.c",
         "src/vulkan/runtime/vk_meta_object_list.c",
         "src/vulkan/runtime/vk_object.c",
         "src/vulkan/runtime/vk_physical_device.c",
@@ -8903,6 +8903,7 @@ cc_library(
         "src/vulkan/runtime/vk_instance.h",
         "src/vulkan/runtime/vk_limits.h",
         "src/vulkan/runtime/vk_log.h",
+        "src/vulkan/runtime/vk_memory.h",
         "src/vulkan/runtime/vk_meta_object_list.h",
         "src/vulkan/runtime/vk_object.h",
         "src/vulkan/runtime/vk_physical_device.h",
@@ -10966,6 +10967,8 @@ genrule(
     name = "generate_kk_dispatch_cmd",
     srcs = [
         "src/kosmickrisp/util/kk_dispatch_cmd_gen.py",
+        "src/kosmickrisp/util/vk_entrypoints.py",
+        "src/kosmickrisp/util/vk_extensions.py",
         "src/vulkan/registry/vk.xml",
         "src/vulkan/util/vk_entrypoints.py",
         "src/vulkan/util/vk_extensions.py",
@@ -10983,6 +10986,8 @@ genrule(
     name = "generate_kk_dispatch_trampolines",
     srcs = [
         "src/kosmickrisp/util/kk_dispatch_trampolines_gen.py",
+        "src/kosmickrisp/util/vk_entrypoints.py",
+        "src/kosmickrisp/util/vk_extensions.py",
         "src/vulkan/registry/vk.xml",
         "src/vulkan/util/vk_entrypoints.py",
         "src/vulkan/util/vk_extensions.py",
@@ -11234,38 +11239,18 @@ genrule(
     name = "generate_linux-dmabuf-v1-client-protocol",
     srcs = ["@wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml"],
     outs = ["src/loader/linux-dmabuf-v1-client-protocol.h"],
-    cmd = """$(location :python3) -c '
-import sys
-s = open(sys.argv[1]).read()
-if "set_sampling_device" not in s:
-    s = s.replace("version=\\"5\\"", "version=\\"6\\"")
-    s = s.replace("  </interface>\\n\\n  <interface name=\\"zwp_linux_dmabuf_feedback_v1\\"", "    <request name=\\"set_sampling_device\\" since=\\"6\\"><description summary=\\"set sampling device\\"></description><arg name=\\"device\\" type=\\"array\\"/></request>\\n  </interface>\\n\\n  <interface name=\\"zwp_linux_dmabuf_feedback_v1\\"", 1)
-    s = s.replace("<entry name=\\"scanout\\" value=\\"1\\" summary=\\"direct scan-out tranche\\"/>", "<entry name=\\"scanout\\" value=\\"1\\" summary=\\"direct scan-out tranche\\"/>\\n      <entry name=\\"sampling\\" value=\\"2\\" summary=\\"sampling tranche\\" since=\\"6\\"/>")
-open(sys.argv[2], "w").write(s)
-' $(location @wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml) $@.xml && $(location @wayland//:wayland-scanner) client-header $@.xml $(location src/loader/linux-dmabuf-v1-client-protocol.h) && rm -f $@.xml""",
-    tools = [
-        ":python3",
-        "@wayland//:wayland-scanner",
-    ],
+    cmd = "$(location @wayland//:wayland-scanner) client-header $(location @wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml) $(location src/loader/linux-dmabuf-v1-client-protocol.h)",
+    cmd_bat = "$(location @wayland//:wayland-scanner) client-header $(location @wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml) $(location src/loader/linux-dmabuf-v1-client-protocol.h)",
+    tools = ["@wayland//:wayland-scanner"],
 )
 
 genrule(
     name = "generate_linux-dmabuf-v1-protocol",
     srcs = ["@wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml"],
     outs = ["src/loader/linux-dmabuf-v1-protocol.c"],
-    cmd = """$(location :python3) -c '
-import sys
-s = open(sys.argv[1]).read()
-if "set_sampling_device" not in s:
-    s = s.replace("version=\\"5\\"", "version=\\"6\\"")
-    s = s.replace("  </interface>\\n\\n  <interface name=\\"zwp_linux_dmabuf_feedback_v1\\"", "    <request name=\\"set_sampling_device\\" since=\\"6\\"><description summary=\\"set sampling device\\"></description><arg name=\\"device\\" type=\\"array\\"/></request>\\n  </interface>\\n\\n  <interface name=\\"zwp_linux_dmabuf_feedback_v1\\"", 1)
-    s = s.replace("<entry name=\\"scanout\\" value=\\"1\\" summary=\\"direct scan-out tranche\\"/>", "<entry name=\\"scanout\\" value=\\"1\\" summary=\\"direct scan-out tranche\\"/>\\n      <entry name=\\"sampling\\" value=\\"2\\" summary=\\"sampling tranche\\" since=\\"6\\"/>")
-open(sys.argv[2], "w").write(s)
-' $(location @wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml) $@.xml && $(location @wayland//:wayland-scanner) private-code $@.xml $(location src/loader/linux-dmabuf-v1-protocol.c) && rm -f $@.xml""",
-    tools = [
-        ":python3",
-        "@wayland//:wayland-scanner",
-    ],
+    cmd = "$(location @wayland//:wayland-scanner) private-code $(location @wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml) $(location src/loader/linux-dmabuf-v1-protocol.c)",
+    cmd_bat = "$(location @wayland//:wayland-scanner) private-code $(location @wayland-protocols//:stable/linux-dmabuf/linux-dmabuf-v1.xml) $(location src/loader/linux-dmabuf-v1-protocol.c)",
+    tools = ["@wayland//:wayland-scanner"],
 )
 
 genrule(
@@ -11594,36 +11579,18 @@ genrule(
     name = "generate_presentation-time-client-protocol",
     srcs = ["@wayland-protocols//:stable/presentation-time/presentation-time.xml"],
     outs = ["src/loader/presentation-time-client-protocol.h"],
-    cmd = """$(location :python3) -c '
-import sys
-s = open(sys.argv[1]).read()
-if "fixed_rate" not in s:
-    s = s.replace("version=\\"2\\"", "version=\\"3\\"")
-    s = s.replace("    </enum>\\n\\n    <event name=\\"presented\\"", "      <entry name=\\"fixed_rate\\" value=\\"0x10\\" since=\\"3\\"/>\\n      <entry name=\\"variable_rate\\" value=\\"0x20\\" since=\\"3\\"/>\\n    </enum>\\n\\n    <event name=\\"presented\\"", 1)
-open(sys.argv[2], "w").write(s)
-' $(location @wayland-protocols//:stable/presentation-time/presentation-time.xml) $@.xml && $(location @wayland//:wayland-scanner) client-header $@.xml $(location src/loader/presentation-time-client-protocol.h) && rm -f $@.xml""",
-    tools = [
-        ":python3",
-        "@wayland//:wayland-scanner",
-    ],
+    cmd = "$(location @wayland//:wayland-scanner) client-header $(location @wayland-protocols//:stable/presentation-time/presentation-time.xml) $(location src/loader/presentation-time-client-protocol.h)",
+    cmd_bat = "$(location @wayland//:wayland-scanner) client-header $(location @wayland-protocols//:stable/presentation-time/presentation-time.xml) $(location src/loader/presentation-time-client-protocol.h)",
+    tools = ["@wayland//:wayland-scanner"],
 )
 
 genrule(
     name = "generate_presentation-time-protocol",
     srcs = ["@wayland-protocols//:stable/presentation-time/presentation-time.xml"],
     outs = ["src/loader/presentation-time-protocol.c"],
-    cmd = """$(location :python3) -c '
-import sys
-s = open(sys.argv[1]).read()
-if "fixed_rate" not in s:
-    s = s.replace("version=\\"2\\"", "version=\\"3\\"")
-    s = s.replace("    </enum>\\n\\n    <event name=\\"presented\\"", "      <entry name=\\"fixed_rate\\" value=\\"0x10\\" since=\\"3\\"/>\\n      <entry name=\\"variable_rate\\" value=\\"0x20\\" since=\\"3\\"/>\\n    </enum>\\n\\n    <event name=\\"presented\\"", 1)
-open(sys.argv[2], "w").write(s)
-' $(location @wayland-protocols//:stable/presentation-time/presentation-time.xml) $@.xml && $(location @wayland//:wayland-scanner) private-code $@.xml $(location src/loader/presentation-time-protocol.c) && rm -f $@.xml""",
-    tools = [
-        ":python3",
-        "@wayland//:wayland-scanner",
-    ],
+    cmd = "$(location @wayland//:wayland-scanner) private-code $(location @wayland-protocols//:stable/presentation-time/presentation-time.xml) $(location src/loader/presentation-time-protocol.c)",
+    cmd_bat = "$(location @wayland//:wayland-scanner) private-code $(location @wayland-protocols//:stable/presentation-time/presentation-time.xml) $(location src/loader/presentation-time-protocol.c)",
+    tools = ["@wayland//:wayland-scanner"],
 )
 
 genrule(

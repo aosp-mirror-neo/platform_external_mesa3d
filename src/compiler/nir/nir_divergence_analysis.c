@@ -219,6 +219,14 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
                      (state->options & nir_divergence_across_subgroups);
       break;
 
+   case nir_intrinsic_clper_pan:
+      /* CLPER can be uniform when all its sources are uniform and
+       * the cluster_size is zero (AKA full warp). */
+      is_divergent |= nir_intrinsic_cluster_size(instr) != 0;
+      for (unsigned i = 0; i < nir_intrinsic_infos[instr->intrinsic].num_srcs; ++i)
+         is_divergent |= src_divergent(instr->src[i], state);
+      break;
+
    case nir_intrinsic_as_uniform:
    case nir_intrinsic_read_invocation:
    case nir_intrinsic_read_first_invocation:
@@ -415,6 +423,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_load_rt_conversion_pan:
    case nir_intrinsic_subgroup_barrier_index_intel:
    case nir_intrinsic_load_fs_meta_pco:
+   case nir_intrinsic_load_sysval_etna:
       is_divergent = false;
       break;
 
@@ -696,6 +705,8 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_load_global_2x32:
    case nir_intrinsic_load_global_offset:
    case nir_intrinsic_load_global_nv:
+   case nir_intrinsic_load_global_pan:
+   case nir_intrinsic_load_etna:
    case nir_intrinsic_load_deref: {
       if (load_may_tear(state, instr)) {
          is_divergent = true;
@@ -780,6 +791,15 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
                      src_divergent(instr->src[0], state);
       break;
 
+   case nir_intrinsic_clper_xor_pan:
+   case nir_intrinsic_clper_shift_pan:
+   case nir_intrinsic_clper_accum_pan:
+   case nir_intrinsic_clper_rotate_pan:
+      /* We can't know which lanes will be inactive and which ones won't
+       * so let's assume it's always divergent. */
+      is_divergent = true;
+      break;
+
    /* Intrinsics with divergence depending on sources */
    case nir_intrinsic_convert_alu_types:
    case nir_intrinsic_ddx:
@@ -810,6 +830,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_quad_vote_all:
    case nir_intrinsic_load_shared2_amd:
    case nir_intrinsic_load_global_constant:
+   case nir_intrinsic_load_constant_etna:
    case nir_intrinsic_load_global_amd:
    case nir_intrinsic_load_uniform:
    case nir_intrinsic_load_constant:
@@ -871,7 +892,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_image_deref_load_param_intel:
    case nir_intrinsic_image_heap_load_param_intel:
    case nir_intrinsic_image_load_raw_intel:
-   case nir_intrinsic_load_buffer_ptr_deref:
+   case nir_intrinsic_load_heap_descriptor_deref:
    case nir_intrinsic_get_ubo_size:
    case nir_intrinsic_load_ssbo_address:
    case nir_intrinsic_load_global_bounded:
@@ -880,6 +901,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_load_reg:
    case nir_intrinsic_load_constant_agx:
    case nir_intrinsic_load_texture_handle_agx:
+   case nir_intrinsic_load_bindless_texture_descriptor_etna:
    case nir_intrinsic_load_from_texture_handle_agx:
    case nir_intrinsic_load_vbo_base_agx:
    case nir_intrinsic_load_attrib_clamp_agx:
@@ -916,7 +938,8 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_smp_raw_pco:
    case nir_intrinsic_pack_pco:
    case nir_intrinsic_pck_prog_pco:
-   case nir_intrinsic_unpack_pco: {
+   case nir_intrinsic_unpack_pco:
+   case nir_intrinsic_is_null_descriptor: {
       unsigned num_srcs = nir_intrinsic_infos[instr->intrinsic].num_srcs;
       for (unsigned i = 0; i < num_srcs; i++) {
          if (src_divergent(instr->src[i], state)) {
@@ -1041,7 +1064,11 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_task_payload_atomic:
    case nir_intrinsic_task_payload_atomic_swap:
    case nir_intrinsic_global_atomic:
+   case nir_intrinsic_global_atomic_pan:
    case nir_intrinsic_global_atomic_swap:
+   case nir_intrinsic_global_atomic_swap_pan:
+   case nir_intrinsic_atomic_etna:
+   case nir_intrinsic_atomic_swap_etna:
    case nir_intrinsic_alpha_to_coverage:
    case nir_intrinsic_global_atomic_amd:
    case nir_intrinsic_global_atomic_agx:
@@ -1143,6 +1170,7 @@ visit_intrinsic(nir_intrinsic_instr *instr, struct divergence_state *state)
    case nir_intrinsic_ipa_nv:
    case nir_intrinsic_ldtram_nv:
    case nir_intrinsic_cmat_muladd_nv:
+   case nir_intrinsic_ttuld_nv:
    case nir_intrinsic_printf:
    case nir_intrinsic_abort:
    case nir_intrinsic_load_gs_header_ir3:

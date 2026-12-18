@@ -238,12 +238,32 @@ brw_nir_rt_store_scratch(nir_builder *b, uint32_t offset, unsigned align,
 static inline void
 brw_nir_btd_spawn(nir_builder *b, nir_def *record_addr)
 {
+   /* Make sure any writes to the bindless thread's software stack are visible
+    * to all EUs within the DSS before resorting.
+    */
+   nir_barrier(b, .memory_scope = SCOPE_WORKGROUP,
+               .memory_semantics = NIR_MEMORY_RELEASE,
+               .memory_modes = nir_var_mem_global);
+
    nir_btd_spawn_intel(b, nir_load_btd_global_arg_addr_intel(b), record_addr);
 }
 
 static inline void
 brw_nir_btd_retire(nir_builder *b)
 {
+   /* Even though the stack id is being retired, a new thread could pick it up
+    * before all previous writes have landed, which could cause a WaW hazard.
+    *
+    * We shouldn't normally have to deal with this since the invocation that
+    * retires the bindless thread shouldn't have anything to write to the
+    * stack, but if the retiring shader also has any dead ray payload writes
+    * that aren't getting correctly DCE'd, the dead payload writes from the
+    * application itself could introduce a subtle WaW hazard.
+    */
+   nir_barrier(b, .memory_scope = SCOPE_WORKGROUP,
+               .memory_semantics = NIR_MEMORY_RELEASE,
+               .memory_modes = nir_var_mem_global);
+
    nir_btd_retire_intel(b);
 }
 
@@ -274,6 +294,13 @@ brw_nir_trace_ray(nir_builder *b,
                                   nir_imm_int(b, INTEL_MASK(10, 8)),
                                   nir_u2u32(b, trace_ray_control),
                                   nir_u2u32(b, bvh_level));
+
+   /* Make sure all the previous RT structure writes are visible to the RT
+    * fixed function within the DSS.
+    */
+   nir_barrier(b, .memory_scope = SCOPE_WORKGROUP,
+               .memory_semantics = NIR_MEMORY_RELEASE,
+               .memory_modes = nir_var_mem_global);
 
    return nir_trace_ray_intel(
       b, devinfo->ver >= 35 ? 16 : 32,
@@ -868,7 +895,6 @@ brw_nir_rt_generate_hit_addr(nir_builder *b, nir_def *stack_addr, nir_def *t_val
     *   committed.leaf_type       = potential.leaf_type;
     *   committed.bvh_level       = BRW_RT_BVH_LEVEL_OBJECT;
     *   committed.front_face      = false;
-    *   committed.prim_leaf_index = 0;
     *   committed.done            = false;
     */
    nir_def *committed_hit_dwords_0_3 =
@@ -879,7 +905,7 @@ brw_nir_rt_generate_hit_addr(nir_builder *b, nir_def *stack_addr, nir_def *t_val
                nir_imm_float(b, 0.0f),
                nir_imm_float(b, 0.0f),
                nir_ior_imm(b,
-                           nir_iand_imm(b, nir_channel(b, potential_hit_dwords_0_3, 3), 0x000e0000) /* leaf type */,
+                           nir_iand_imm(b, nir_channel(b, potential_hit_dwords_0_3, 3), 0x00fe0000),
                            (0x1 << 16)                     /* valid */ |
                            (BRW_RT_BVH_LEVEL_OBJECT << 24) /* BVH level */));
    brw_nir_rt_store(b, committed_addr, 16, committed_hit_dwords_0_3, 0xf /* write_mask */);

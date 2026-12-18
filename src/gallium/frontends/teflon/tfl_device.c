@@ -73,6 +73,8 @@ struct teflon_subgraph {
 
    unsigned *output_tensors;
    unsigned output_count;
+
+   bool needs_recompile;
 };
 
 static void
@@ -85,6 +87,48 @@ calc_same_padding(unsigned input_size, unsigned filter_size, unsigned stride,
    unsigned padding = total > input_size ? total - input_size : 0;
    *pad_before = padding / 2;
    *pad_after = padding - *pad_before;
+}
+
+/* Look up and return a given constant input tensor */
+static TfLiteTensor *
+get_constant_input(TfLiteContext *tf_context, TfLiteNode *node, unsigned input)
+{
+   TfLiteTensor *tensor;
+
+   if (input >= node->inputs->size || node->inputs->data[input] < 0)
+      return NULL;
+
+   tensor = &tf_context->tensors[node->inputs->data[input]];
+   if (tensor->allocation_type != kTfLiteMmapRo || !tensor->data.data)
+      return NULL;
+
+   return tensor;
+}
+
+/* Copy the values of a constant int32 input tensor into an array of up to
+ * max_count ints, and return how many there are in count.
+ * Validates that the tensor is constant, int32 format, and isn't larger
+ * than max_count.
+ */
+static bool
+copy_constant_int32s(TfLiteContext *tf_context, TfLiteNode *node, unsigned input,
+                     int *values, unsigned max_count, unsigned *count)
+{
+   TfLiteTensor *tensor = get_constant_input(tf_context, node, input);
+   unsigned n;
+
+   if (!tensor || tensor->type != kTfLiteInt32)
+      return false;
+
+   n = tensor_data_size(*tensor) / sizeof(int32_t);
+   if (n > max_count)
+      return false;
+
+   for (unsigned i = 0; i < n; i++)
+      values[i] = tensor->data.i32[i];
+
+   *count = n;
+   return true;
 }
 
 static bool
@@ -515,10 +559,13 @@ fill_operation(struct teflon_delegate *delegate, TfLiteContext *tf_context, TfLi
       break;
    }
    case kTfLiteBuiltinReshape: {
-      int32_t *shape = tf_context->tensors[node->inputs->data[1]].data.data;
+      if (node->inputs->size > 1 && node->inputs->data[1] >= 0 &&
+          !get_constant_input(tf_context, node, 1))
+         return false;
 
       operation->type = PIPE_ML_OPERATION_TYPE_RESHAPE;
-      memcpy(operation->reshape.shape, shape, 4 * sizeof(*operation->reshape.shape));
+      memcpy(operation->reshape.shape, operation->output_tensors[0]->dims,
+             sizeof(operation->reshape.shape));
       break;
    }
    case kTfLiteBuiltinLeakyRelu: {
@@ -579,15 +626,18 @@ fill_operation(struct teflon_delegate *delegate, TfLiteContext *tf_context, TfLi
       break;
    }
    case kTfLiteBuiltinStridedSlice: {
-      int *begin = tf_context->tensors[node->inputs->data[1]].data.data;
-      int *end = tf_context->tensors[node->inputs->data[2]].data.data;
-      int *strides = tf_context->tensors[node->inputs->data[3]].data.data;
+      unsigned begin_count, end_count, strides_count;
+
+      if (!copy_constant_int32s(tf_context, node, 1, operation->slice.begin,
+                                ARRAY_SIZE(operation->slice.begin), &begin_count) ||
+          !copy_constant_int32s(tf_context, node, 2, operation->slice.end,
+                                ARRAY_SIZE(operation->slice.end), &end_count) ||
+          !copy_constant_int32s(tf_context, node, 3, operation->slice.strides,
+                                ARRAY_SIZE(operation->slice.strides), &strides_count) ||
+          end_count != begin_count || strides_count != begin_count)
+         return false;
 
       operation->type = PIPE_ML_OPERATION_TYPE_STRIDED_SLICE;
-      memcpy(operation->slice.begin, begin, sizeof(operation->slice.begin));
-      memcpy(operation->slice.end, end, sizeof(operation->slice.end));
-      memcpy(operation->slice.strides, strides, sizeof(operation->slice.strides));
-
       break;
    }
    case kTfLiteBuiltinResizeNearestNeighbor: {
@@ -949,7 +999,7 @@ dump_graph(struct pipe_tensor *tensors, unsigned tensor_count, struct pipe_ml_op
          teflon_debug("%-15s ", "ABS");
          break;
       case PIPE_ML_OPERATION_TYPE_LOGISTIC:
-         teflon_debug("%-15s ", "LOG");
+         teflon_debug("%-15s ", "LOGISTIC");
          break;
       case PIPE_ML_OPERATION_TYPE_TANH:
          teflon_debug("%-15s ", "TANH");
@@ -1194,6 +1244,9 @@ partition_prepare(TfLiteContext *context, TfLiteNode *node)
 {
    // TODO: If input size has changed, resize input, intermediate and output buffers
 
+   if (!node->user_data)
+      return kTfLiteError;
+
    return kTfLiteOk;
 }
 
@@ -1266,7 +1319,9 @@ partition_invoke(TfLiteContext *tf_context, TfLiteNode *node)
    struct pipe_context *context = delegate->screen->context_create(delegate->screen, NULL, PIPE_CONTEXT_COMPUTE_ONLY);
    long start = 0, end = 0;
 
-   if (update_partition_shapes(delegate, tf_context, tsubgraph)) {
+   tsubgraph->needs_recompile |=
+      update_partition_shapes(delegate, tf_context, tsubgraph);
+   if (tsubgraph->needs_recompile) {
       struct pipe_ml_subgraph *updated =
          create_subgraph(delegate, tf_context, tsubgraph->nodes,
                          tsubgraph->output_tensors, tsubgraph->output_count,
@@ -1280,6 +1335,7 @@ partition_invoke(TfLiteContext *tf_context, TfLiteNode *node)
       subgraph->device->ml_subgraph_destroy(subgraph->device, subgraph);
       tsubgraph->base = updated;
       subgraph = updated;
+      tsubgraph->needs_recompile = false;
    }
 
    if (unlikely(debug_get_option_debug_teflon() & TEFLON_DEBUG_VERBOSE)) {
@@ -1398,7 +1454,7 @@ tflite_builtin_op_name(TfLiteBuiltinOperator op)
    case kTfLiteBuiltinAbs:
       return "ABS";
    case kTfLiteBuiltinLogistic:
-      return "LOG";
+      return "LOGISTIC";
    case kTfLiteBuiltinTanh:
       return "TANH";
    case kTfLiteBuiltinRsqrt:
@@ -1556,8 +1612,10 @@ check_op_support(TfLiteDelegate *tf_delegate, TfLiteContext *tf_context, TfLiteN
    struct pipe_ml_operation operation = {0};
    bool supported = false;
 
-   if (!fill_operation(delegate, tf_context, node, registration, &operation))
+   if (!fill_operation(delegate, tf_context, node, registration, &operation)) {
+      free_operation(&operation);
       return false;
+   }
 
    supported = delegate->ml_dev->ml_operation_supported(delegate->ml_dev, &operation);
 
@@ -1696,11 +1754,13 @@ find_accel_device()
 
    int n = pipe_loader_accel_probe(NULL, 0);
    devs = (struct pipe_loader_device **)malloc(sizeof(*devs) * n);
-   pipe_loader_accel_probe(devs, n);
+   int found = pipe_loader_accel_probe(devs, n);
+   n = MIN2(n, found);
 
    for (int i = 0; i < n; i++) {
       if (strstr("rocket", devs[i]->driver_name) ||
-          strstr("ethosu", devs[i]->driver_name))
+          strstr("ethosu", devs[i]->driver_name) ||
+          strstr("qaic", devs[i]->driver_name))
          device = devs[i];
       else
          pipe_loader_release(&devs[i], 1);
@@ -1718,7 +1778,8 @@ find_drm_device()
 
    int n = pipe_loader_probe(NULL, 0, false);
    devs = (struct pipe_loader_device **)malloc(sizeof(*devs) * n);
-   pipe_loader_probe(devs, n, false);
+   int found = pipe_loader_probe(devs, n, false);
+   n = MIN2(n, found);
 
    for (int i = 0; i < n; i++) {
       if (strstr("etnaviv", devs[i]->driver_name))
@@ -1738,16 +1799,11 @@ tflite_plugin_create_delegate(char **options_keys,
                               void (*report_error)(const char *))
 {
    struct teflon_delegate *delegate = (struct teflon_delegate *)calloc(1, sizeof(*delegate));
-   struct pipe_loader_device **devs;
 
    delegate->base.flags = kTfLiteDelegateFlagsAllowDynamicTensors | kTfLiteDelegateFlagsRequirePropagatedShapes;
    delegate->base.Prepare = &PrepareDelegate;
    delegate->base.CopyFromBufferHandle = &CopyFromBufferHandle;
    delegate->base.FreeBufferHandle = &FreeBufferHandle;
-
-   int n = pipe_loader_probe(NULL, 0, false);
-   devs = (struct pipe_loader_device **)malloc(sizeof(*devs) * n);
-   pipe_loader_probe(devs, n, false);
 
    delegate->dev = find_accel_device();
    if (delegate->dev == NULL)
@@ -1755,12 +1811,20 @@ tflite_plugin_create_delegate(char **options_keys,
 
    if (delegate->dev == NULL) {
       fprintf(stderr, "Couldn't open kernel device\n");
+      free(delegate);
       return NULL;
    }
 
    teflon_debug("Teflon delegate: loaded %s driver\n", delegate->dev->driver_name);
 
    delegate->screen = pipe_loader_create_screen(delegate->dev, false);
+   if (delegate->screen == NULL) {
+      fprintf(stderr, "Couldn't create screen for %s\n", delegate->dev->driver_name);
+      pipe_loader_release(&delegate->dev, 1);
+      free(delegate);
+      return NULL;
+   }
+
    delegate->ml_dev = delegate->screen->get_ml_device(delegate->screen);
 
    return &delegate->base;

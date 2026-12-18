@@ -99,7 +99,6 @@ tu_spirv_to_nir_library(struct tu_device *dev,
    NIR_PASS(_, nir, nir_opt_copy_prop_vars);
    NIR_PASS(_, nir, nir_opt_dce);
 
-   NIR_PASS(_, nir, nir_split_var_copies);
    NIR_PASS(_, nir, nir_lower_var_copies);
 
    NIR_PASS(_, nir, nir_lower_mediump_vars, nir_var_function_temp);
@@ -269,7 +268,6 @@ tu_spirv_to_nir(struct tu_device *dev,
       NIR_PASS(_, nir, tu_nir_lower_ray_queries);
    }
 
-   NIR_PASS(_, nir, nir_split_var_copies);
    NIR_PASS(_, nir, nir_lower_var_copies);
 
    NIR_PASS(_, nir, nir_lower_mediump_vars,
@@ -1096,9 +1094,9 @@ lower_input_attachment(nir_builder *b, nir_tex_instr *tex,
                        bool dynamic_renderpass)
 {
    if (dynamic_renderpass &&
-       ((tex->input_attachment_depth || tex->input_attachment_stencil) ?
-        (read_only_input_attachments & 0x1) :
-        (read_only_input_attachments & (1u << (tex->texture_index + 1)))))
+       ((tex->input_attachment_depth || tex->input_attachment_stencil)
+           ? (read_only_input_attachments & 0x1)
+           : (read_only_input_attachments & (1u << (tex->texture_index + TU_DYN_INPUT_ATT_OFFSET)))))
       return false;
 
    if (TU_DEBUG(DYNAMIC))
@@ -1117,7 +1115,7 @@ lower_input_attachment(nir_builder *b, nir_tex_instr *tex,
       assert(dynamic_renderpass);
       idx = 1;
    } else if (dynamic_renderpass) {
-      idx = (tex->texture_index + 1) * 2;
+      idx = (tex->texture_index + TU_DYN_INPUT_ATT_OFFSET) * 2;
       /* D24S8 workaround: stencil of D24S8 will be sampled as uint */
       if (nir_alu_type_get_base_type(tex->dest_type) != nir_type_float)
          idx += 1;
@@ -2515,15 +2513,6 @@ tu6_emit_cs_config(struct tu_cs *cs,
                                   .threadsize = thrsz));
       }
    } else {
-      unsigned tile_height = (v->local_size[1] % 8 == 0)   ? 3
-                             : (v->local_size[1] % 4 == 0) ? 5
-                             : (v->local_size[1] % 2 == 0) ? 9
-                                                           : 17;
-      crb.add(SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0),
-                             .threadsize = thrsz_cs,
-                             .workgrouprastorderzfirsten = true,
-                             .wgtilewidth = 4, .wgtileheight = tile_height));
-
       crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = THREAD64));
 
       crb.add(A6XX_SP_CS_WIE_CNTL_0(.wgidconstid = work_group_id,
@@ -2719,6 +2708,9 @@ tu6_emit_fs_inputs(struct tu_cs *cs, const struct ir3_shader_variant *fs)
          .sysval_regs_count = sysval_regs,
          .defer_wave_alloc_dis = true,
          .evict_buf_mode = 1,
+         .wave_pair_mode = fs->compiler->info->props.has_fs_wave_pair_mode
+                              ? A8XX_WAVE_PAIR_ENABLE
+                              : A8XX_WAVE_PAIR_DISABLE,
       ));
    }
 
@@ -3181,6 +3173,8 @@ tu_setup_pvtmem(struct tu_device *dev,
          align(pvtmem_bo->per_fiber_size *
                   dev->physical_device->info->fibers_per_sp,
                1 << 12);
+      if (per_wave && FD_QUIRK(dev->physical_device->info, QCTDD10982019_double_pvtmem_size))
+         pvtmem_bo->per_sp_size *= 2;
       uint32_t total_size =
          dev->physical_device->info->num_sp_cores * pvtmem_bo->per_sp_size;
 
@@ -3260,10 +3254,10 @@ tu_upload_shader(struct tu_device *dev,
          size += vpc_size;
    }
 
-   pthread_mutex_lock(&dev->pipeline_mutex);
+   mtx_lock(&dev->pipeline_mutex);
    VkResult result = tu_suballoc_bo_alloc(&shader->bo, &dev->pipeline_suballoc,
                                           size * 4, 128);
-   pthread_mutex_unlock(&dev->pipeline_mutex);
+   mtx_unlock(&dev->pipeline_mutex);
 
    if (result != VK_SUCCESS)
       return result;
@@ -3299,9 +3293,9 @@ tu_upload_shader(struct tu_device *dev,
 
    result = tu_setup_pvtmem(dev, shader, &pvtmem_config, pvtmem_size, per_wave);
    if (result != VK_SUCCESS) {
-      pthread_mutex_lock(&dev->pipeline_mutex);
+      mtx_lock(&dev->pipeline_mutex);
       tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
-      pthread_mutex_unlock(&dev->pipeline_mutex);
+      mtx_unlock(&dev->pipeline_mutex);
       return result;
    }
 
@@ -3427,8 +3421,12 @@ tu_shader_init(struct tu_device *dev, const void *key_data, size_t key_size)
 
    shader->const_state.fdm_ubo.idx = -1;
    shader->const_state.dynamic_offsets_ubo.idx = -1;
+   shader->const_state.dynamic_offset_loc = UINT32_MAX;
    shader->const_state.inline_uniforms_ubo.idx = -1;
    shader->const_state.bindless_base_addrs_ubo.idx = -1;
+
+   for (unsigned i = 0; i < MAX_SETS; i++)
+      shader->dynamic_descriptor_sizes[i] = -1;
 
    return shader;
 }
@@ -3879,7 +3877,7 @@ tu_link_shaders(struct tu_device *dev,
    }
 
    nir_opt_varyings_bulk(link_shaders, link_shaders_count, true, UINT32_MAX,
-                         UINT32_MAX, link_opts, dev->compiler);
+                         UINT32_MAX, link_opts, dev->compiler, NULL);
 
    /* We have to make sure nir_recompute_io_bases is called at least once so
     * that num_inputs/num_outputs is correctly set for all shaders.
@@ -4157,10 +4155,10 @@ tu_empty_shader_create(struct tu_device *dev,
    if (!shader)
       return VK_ERROR_OUT_OF_HOST_MEMORY;
 
-   pthread_mutex_lock(&dev->pipeline_mutex);
+   mtx_lock(&dev->pipeline_mutex);
    VkResult result = tu_suballoc_bo_alloc(&shader->bo, &dev->pipeline_suballoc,
                                           32 * 4, 128);
-   pthread_mutex_unlock(&dev->pipeline_mutex);
+   mtx_unlock(&dev->pipeline_mutex);
 
    if (result != VK_SUCCESS) {
       vk_free(&dev->vk.alloc, shader);
@@ -4201,9 +4199,6 @@ tu_empty_fs_create(struct tu_device *dev, struct tu_shader **shader,
    (*shader)->fs.has_fdm = fragment_density_map;
    if (fragment_density_map && dev->physical_device->info->chip < 7)
       (*shader)->fs.lrz.status = TU_LRZ_FORCE_DISABLE_LRZ;
-
-   for (unsigned i = 0; i < MAX_SETS; i++)
-      (*shader)->dynamic_descriptor_sizes[i] = -1;
 
    struct ir3_shader *ir3_shader =
       ir3_shader_from_nir(dev->compiler, fs_b.shader, &options);
@@ -4271,9 +4266,9 @@ tu_shader_destroy(struct tu_device *dev,
    tu_cs_finish(&shader->cs);
    TU_RMV(resource_destroy, dev, &shader->bo);
 
-   pthread_mutex_lock(&dev->pipeline_mutex);
+   mtx_lock(&dev->pipeline_mutex);
    tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
-   pthread_mutex_unlock(&dev->pipeline_mutex);
+   mtx_unlock(&dev->pipeline_mutex);
 
    if (shader->pvtmem_bo)
       tu_bo_finish(dev, shader->pvtmem_bo);

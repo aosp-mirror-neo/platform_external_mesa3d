@@ -33,6 +33,9 @@
 extern "C" {
 #endif
 
+/* A DXIL I/O row is a vec4, i.e. four scalar components. */
+#define DXIL_IO_ROW_COMPONENTS 4
+
 struct blob;
 
 /* Controls how resource decls/accesses are handled. Common to all:
@@ -82,6 +85,7 @@ struct nir_to_dxil_options {
    bool lower_fp32_compare_select;
    bool last_ubo_is_not_arrayed;
    bool advanced_texture_ops;
+   bool vulkan_bindless;
    unsigned provoking_vertex;
    unsigned num_kernel_globals;
    unsigned input_clip_size;

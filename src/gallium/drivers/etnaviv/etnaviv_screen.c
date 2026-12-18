@@ -27,7 +27,7 @@
 
 #include "etnaviv_screen.h"
 
-#include "layout/eil_format.h"
+#include "layout/eil.h"
 #include "hw/common.xml.h"
 
 #include "etnaviv_compiler.h"
@@ -496,7 +496,7 @@ gpu_supports_render_format(struct etna_screen *screen, enum pipe_format format,
             return false;
 
          /* RS format or u_blitter fallback support */
-         if (translate_rs_format(format, screen->info->halti >= 5) == ETNA_NO_MATCH &&
+         if (translate_rs_format(format, screen->info) == ETNA_NO_MATCH &&
              !gpu_supports_multisampled_blitter_resolve(screen, format, sample_count))
             return false;
       }
@@ -835,29 +835,25 @@ etna_get_specs(struct etna_screen *screen)
    if (etna_core_has_feature(info, ETNA_FEATURE_CORE_GPU)) {
       instruction_count = info->gpu.max_instructions;
       screen->specs.pixel_pipes = info->gpu.pixel_pipes;
-
-      if (screen->npu)
-         info = etna_gpu_get_core_info(screen->npu);
    }
 
-   if (etna_core_has_feature(info, ETNA_FEATURE_CORE_NPU)) {
-      if (etna_core_has_feature(info, ETNA_FEATURE_NN_XYDP0))
+   if (screen->npu) {
+      const struct etna_core_info *npu_info = etna_gpu_get_core_info(screen->npu);
+
+      if (etna_core_has_feature(npu_info, ETNA_FEATURE_NN_XYDP0))
          screen->specs.nn_core_version = 8;
-      else if (etna_core_has_feature(info, ETNA_FEATURE_VIP_V7))
+      else if (etna_core_has_feature(npu_info, ETNA_FEATURE_VIP_V7))
          screen->specs.nn_core_version = 7;
       else
          screen->specs.nn_core_version = 6;
    }
 
-   screen->info->halti = info->halti;
-   if (screen->info->halti >= 0)
-      DBG("etnaviv: GPU arch: HALTI%d", screen->info->halti);
+   if (info->halti >= 0)
+      DBG("etnaviv: GPU arch: HALTI%d", info->halti);
    else
       DBG("etnaviv: GPU arch: pre-HALTI");
 
-   screen->specs.bits_per_tile =
-      !VIV_FEATURE(screen, ETNA_FEATURE_2BITPERTILE) ||
-      VIV_FEATURE(screen, ETNA_FEATURE_CACHE128B256BPERLINE) ? 4 : 2;
+   screen->specs.bits_per_tile = eil_ts_bits_per_tile(info);
 
    screen->specs.ts_clear_value =
       VIV_FEATURE(screen, ETNA_FEATURE_DEC400) ? 0xffffffff :
@@ -949,8 +945,7 @@ etna_get_specs(struct etna_screen *screen)
 
    if (VIV_FEATURE(screen, ETNA_FEATURE_SINGLE_BUFFER))
       DBG("etnaviv: Single buffer mode enabled with %d pixel pipes", screen->specs.pixel_pipes);
-   screen->specs.pe_multitiled = screen->specs.pixel_pipes > 1 &&
-                                 !VIV_FEATURE(screen, ETNA_FEATURE_SINGLE_BUFFER);
+   screen->specs.pe_multitiled = eil_pe_multitiled(info);
 
    if (VIV_FEATURE(screen, ETNA_FEATURE_TEXTURE_ASTC)) {
       perf_debug_ctx(NULL, "Hardware ASTC disabled, ASTC is decoded on the CPU");

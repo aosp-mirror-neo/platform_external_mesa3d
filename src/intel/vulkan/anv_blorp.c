@@ -27,7 +27,8 @@
 static bool
 lookup_blorp_shader(struct blorp_batch *batch,
                     const void *key, uint32_t key_size,
-                    uint64_t *kernel_out, void *prog_data_out)
+                    uint64_t *kernel_out, void *prog_data_out,
+                    const struct intel_shader_info **info_out)
 {
    struct blorp_context *blorp = batch->blorp;
    struct anv_device *device = blorp->driver_ctx;
@@ -44,7 +45,9 @@ lookup_blorp_shader(struct blorp_batch *batch,
    anv_shader_internal_unref(device, bin);
 
    *kernel_out = anv_shader_get_pointer(device, &bin->kernel);
-   *(const struct brw_stage_prog_data **)prog_data_out = bin->prog_data;
+   *(const void **)prog_data_out = NULL;
+   if (info_out)
+      *info_out = &bin->bin->info;
 
    return true;
 }
@@ -52,10 +55,12 @@ lookup_blorp_shader(struct blorp_batch *batch,
 static bool
 upload_blorp_shader(struct blorp_batch *batch, uint32_t stage,
                     const void *key, uint32_t key_size,
-                    const void *kernel, uint32_t kernel_size,
-                    const void *prog_data,
-                    uint32_t prog_data_size,
-                    uint64_t *kernel_out, void *prog_data_out)
+                    UNUSED const void *kernel, UNUSED uint32_t kernel_size,
+                    UNUSED const void *prog_data,
+                    UNUSED uint32_t prog_data_size,
+                    const intel_shader_bin *src_bin,
+                    uint64_t *kernel_out, void *prog_data_out,
+                    const struct intel_shader_info **info_out)
 {
    struct blorp_context *blorp = batch->blorp;
    struct anv_device *device = blorp->driver_ctx;
@@ -66,10 +71,7 @@ upload_blorp_shader(struct blorp_batch *batch, uint32_t stage,
       .stage               = stage,
       .key_data            = key,
       .key_size            = key_size,
-      .kernel_data         = kernel,
-      .kernel_size         = kernel_size,
-      .prog_data           = prog_data,
-      .prog_data_size      = prog_data_size,
+      .bin                 = src_bin,
       .bind_map            = &empty_bind_map,
       .push_desc_info      = &empty_push_desc_info,
    };
@@ -86,7 +88,9 @@ upload_blorp_shader(struct blorp_batch *batch, uint32_t stage,
    anv_shader_internal_unref(device, bin);
 
    *kernel_out = anv_shader_get_pointer(device, &bin->kernel);
-   *(const struct brw_stage_prog_data **)prog_data_out = bin->prog_data;
+   *(const void **)prog_data_out = NULL;
+   if (info_out)
+      *info_out = &bin->bin->info;
 
    return true;
 }
@@ -118,7 +122,8 @@ blorp_get_surface_address(struct blorp_batch *blorp_batch,
       .bo = address.buffer,
       .offset = address.offset,
    };
-   return anv_address_physical(anv_addr);
+   const struct anv_cmd_buffer *cmd_buffer = blorp_batch->driver_batch;
+   return anv_address_physical(cmd_buffer->device->info, anv_addr);
 }
 
 void
@@ -1473,7 +1478,8 @@ anv_cmd_fill_buffer_addr(VkCommandBuffer commandBuffer,
 {
    ANV_FROM_HANDLE(anv_cmd_buffer, cmd_buffer, commandBuffer);
 
-   anv_cmd_buffer_fill_area(cmd_buffer, anv_address_from_u64(dstAddr),
+   anv_cmd_buffer_fill_area(cmd_buffer,
+                            anv_address_from_u64(cmd_buffer->device->info, dstAddr),
                             fillSize, data);
 
    anv_add_buffer_write_pending_bits(cmd_buffer, "after fill buffer");
@@ -1863,6 +1869,7 @@ binding_table_for_surface_state(struct anv_cmd_buffer *cmd_buffer,
 {
    if (cmd_buffer->device->physical->uses_efficient_64bit) {
       *bt_offset = anv_address_physical(
+         cmd_buffer->device->info,
          anv_state_pool_state_address(
             &cmd_buffer->device->internal_surface_state_pool,
             surface_state));
