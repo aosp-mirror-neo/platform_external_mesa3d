@@ -81,7 +81,8 @@ blorp_emit_reloc(struct blorp_batch *batch,
       .offset = address.offset,
    };
    anv_cmd_buffer_add_reloc_bo(cmd_buffer, anv_addr.bo);
-   return anv_address_physical(anv_address_add(anv_addr, delta));
+   return anv_address_physical(cmd_buffer->device->info,
+                               anv_address_add(anv_addr, delta));
 }
 
 static void
@@ -440,7 +441,7 @@ blorp_exec_on_render(struct blorp_batch *batch,
       BITSET_SET(hw_state->emit_dirty, ANV_GFX_STATE_MESH_CONTROL);
       BITSET_SET(hw_state->emit_dirty, ANV_GFX_STATE_TASK_CONTROL);
    }
-   if (params->fs_prog_data) {
+   if (params->fs_info) {
       BITSET_SET(hw_state->emit_dirty, ANV_GFX_STATE_CC_STATE);
       BITSET_SET(hw_state->emit_dirty, ANV_GFX_STATE_PS_BLEND);
    }

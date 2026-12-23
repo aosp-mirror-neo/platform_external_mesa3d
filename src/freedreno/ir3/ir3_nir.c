@@ -474,7 +474,6 @@ ir3_nir_lower_io_vars_to_temporaries(nir_shader *s)
       /* nir_lower_io_vars_to_temporaries() creates global variables and copy
        * instructions which need to be cleaned up.
        */
-      NIR_PASS(_, s, nir_split_var_copies);
       NIR_PASS(_, s, nir_lower_var_copies);
       NIR_PASS(_, s, nir_lower_global_vars_to_local);
    }
@@ -1501,10 +1500,19 @@ ir3_nir_set_threadsize(struct ir3_shader_variant *v, const nir_shader *s)
        * worry about the workgroup fitting.
        */
       if (compiler->gen < 6 &&
-          (info->workgroup_size_variable ||
-           threads_per_wg > compiler->info->threadsize_base * compiler->info->max_waves)) {
+          threads_per_wg > compiler->info->threadsize_base * compiler->info->max_wg_waves) {
          v->shader_options.real_wavesize = IR3_DOUBLE_ONLY;
-      };
+      } else if (compiler->gen < 6 && info->workgroup_size_variable) {
+         /* A variable workgroup size cannot force the doubled threadsize: a
+          * register-hungry kernel does not fit in the file once it is doubled,
+          * and the hardware faults.  Let the register heuristic choose, and
+          * let the workgroup size follow -- get_compute_state_info() already
+          * reports a max_threads clamped by the register footprint, so a
+          * workgroup that needs the doubled threadsize cannot be launched
+          * against a variant that did not get it.
+          */
+         v->shader_options.real_wavesize = IR3_SINGLE_OR_DOUBLE;
+      }
    }
 }
 
@@ -1624,12 +1632,10 @@ ir3_nir_lower_variant(struct ir3_shader_variant *so,
     * nir_opt_large_constants, because loading from a UBO is much, much less
     * expensive.
     */
-   if (so->compiler->has_pvtmem) {
-      struct ir3_pressure limit_pressure = ir3_ra_get_reg_file_limits(so);
-      progress |=
-         OPT(s, nir_lower_vars_to_scratch_global,
-             glsl_get_natural_size_align_bytes, ir3_vars_to_scratch_cb, &limit_pressure);
-   }
+   struct ir3_pressure limit_pressure = ir3_ra_get_reg_file_limits(so);
+   progress |= OPT(s, nir_lower_vars_to_scratch_global,
+                   glsl_get_natural_size_align_bytes, ir3_vars_to_scratch_cb,
+                   &limit_pressure);
 
    /* Lower scratch writemasks */
    progress |= OPT(s, nir_lower_atomics, atomic_supported);

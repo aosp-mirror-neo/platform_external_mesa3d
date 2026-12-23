@@ -381,11 +381,18 @@ init_common_queue_state(struct anv_queue *queue, struct anv_batch *batch)
    }
 #endif
 
-   /* Always use Thread Group Preemption granularity level for Media/GPGPU */
+#if GFX_VER >= 11
+   /* Bspec 11348 (for BWD, SKL), programming notes states:
+    *
+    *    "This register must not be programmed and must not be used for any
+    *    purposes."
+    *
+    * Always use Thread Group Preemption granularity level for Media/GPGPU.*/
    anv_batch_write_reg(batch, GENX(CS_CHICKEN1), cc1) {
       cc1.MediaAndGPGPUPreemptionControl = ThreadGroupPreemption;
       cc1.MediaAndGPGPUPreemptionControlMask = 0x3;
    }
+#endif
 
    state_system_mem_fence_address_emit(device, batch);
 }
@@ -542,13 +549,16 @@ init_render_queue_state(struct anv_queue *queue, bool is_companion_rcs_batch)
     * corrupted during object-level preemption. For now, restrict
     * to command buffer level preemption to avoid rendering
     * corruption.
+    *
+    * On Gfx11, preemption on 3DPRIMITIVE also intermittently drops whole
+    * draws, so disable it as on Gfx12.0.
     */
    anv_batch_write_reg(batch, GENX(CS_CHICKEN1), cc1) {
 #if GFX_VERx10 < 200
       cc1.ReplayMode = MidcmdbufferPreemption;
       cc1.ReplayModeMask = true;
 #endif
-#if GFX_VERx10 == 120
+#if GFX_VERx10 == 110 || GFX_VERx10 == 120
       cc1.DisablePreemptionandHighPriorityPausingdueto3DPRIMITIVECommand = true;
       cc1.DisablePreemptionandHighPriorityPausingdueto3DPRIMITIVECommandMask = true;
 #endif
@@ -1693,8 +1703,8 @@ genX(init_trtt_context_state)(struct anv_async_submit *submit)
    anv_batch_write_reg(batch, GENX(COMP_CTX0_TRTT_L3_BASE_HIGH), trtt_base_high)
       trtt_base_high.TRVAL3PointerUpperAddress = l3_addr_high;
 
-#if GFX_VER >= 20
    uint32_t trva_base = device->physical->va.trtt.addr >> 44;
+#if GFX_VER >= 20
    anv_batch_write_reg(batch, GENX(GFX_TRTT_VA_RANGE), trtt_va_range)
       trtt_va_range.TRVABase = trva_base;
    anv_batch_write_reg(batch, GENX(BLT_TRTT_VA_RANGE), trtt_va_range)
@@ -1704,15 +1714,15 @@ genX(init_trtt_context_state)(struct anv_async_submit *submit)
 #else
    anv_batch_write_reg(batch, GENX(GFX_TRTT_VA_RANGE), trtt_va_range) {
       trtt_va_range.TRVAMaskValue = 0xF;
-      trtt_va_range.TRVADataValue = 0xF;
+      trtt_va_range.TRVADataValue = trva_base & 0xF;
    }
    anv_batch_write_reg(batch, GENX(BLT_TRTT_VA_RANGE), trtt_va_range) {
       trtt_va_range.TRVAMaskValue = 0xF;
-      trtt_va_range.TRVADataValue = 0xF;
+      trtt_va_range.TRVADataValue = trva_base & 0xF;
    }
    anv_batch_write_reg(batch, GENX(COMP_CTX0_TRTT_VA_RANGE), trtt_va_range) {
       trtt_va_range.TRVAMaskValue = 0xF;
-      trtt_va_range.TRVADataValue = 0xF;
+      trtt_va_range.TRVADataValue = trva_base & 0xF;
    }
 #endif
 

@@ -386,6 +386,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -396,17 +397,6 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }
 
@@ -572,6 +562,7 @@ cc_library_static {
     }),
     shared_libs: [
         "libdrm",
+        "libzstd",
     ] + select(os(), {
         "android": [
             "libcutils",
@@ -582,16 +573,5 @@ cc_library_static {
             "libz",
         ],
         default: [],
-    }) + select((arch(), os()), {
-        ("x86_64", "linux_glibc"): [
-            "libzstd",
-        ],
-        ("x86_64", "linux_musl"): [
-            "libzstd",
-        ],
-        ("arm64", "linux_musl"): [
-            "libzstd",
-        ],
-        (default, default): [],
     }),
 }
